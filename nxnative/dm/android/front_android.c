@@ -15,6 +15,7 @@
 #include "stick_axis.h"
 #include "pixel_font.h"
 #include "saves_android.h"
+#include "obb_android.h"
 #include <math.h>
 #include <time.h>
 #include <android/asset_manager.h>
@@ -62,8 +63,17 @@ void front_screen_match(int fps) { (void)fps; }
 static ANativeActivity *g_act;
 static jmethodID g_audio_menu_method;
 static jmethodID g_external_size_menu_method;
+static jmethodID g_driver_menu_method;
 int dm_menu_audio_available(void) { return g_audio_menu_method != NULL; }
 int dm_menu_external_size_available(void) { return g_external_size_menu_method != NULL; }
+int dm_menu_driver_available(void) { return g_driver_menu_method != NULL; }
+int dm_menu_shaders_available(void) { return 1; }
+void dm_shader_prep_run(void);
+void dm_shader_prep_save_checkpoint(void);
+int dm_shader_prep_active(void);
+void dm_shader_prep_skip(void);
+void dm_shader_prep_touch(float nx, float ny);
+void dm_shader_prep_reset(void);
 // ---- the pause menu's Multiplayer tab (overlay_layout.h OVM_LAN_*): local play over the LAN as hle_ldn.c runs it, for a game whose profile sets DM_LAN=1.
 // lan_refresh copies hle_ldn.c's view while the tab is open; the panel reads the copy, so a draw takes no lock of the game's ----
 int dm_lan_on(void); void dm_lan_hold(int held); int dm_lan_held(void);   // hle_ldn.c
@@ -205,8 +215,9 @@ static int fps_opt_press(int item) {   // a menu item of the Counter or Style ta
 }
 // FPS_OPTS_END
 int dm_fps_opts(void) { return atomic_load(&g_fps_opts); }   // gfx_vk_present.c: the counter's options, packed (fpso_*)
+static char g_set_vk_driver[256], g_set_vk_driver_dir[512];
 static void settings_load(void) {
-    char p[600]; snprintf(p, sizeof p, "%s/settings.txt", g_root); FILE *f = fopen(p, "r"); char line[128]; int seen_overlay = 0, seen_touch = 0;
+    char p[600]; snprintf(p, sizeof p, "%s/settings.txt", g_root); FILE *f = fopen(p, "r"); char line[1024]; int seen_overlay = 0, seen_touch = 0;
     while (f && fgets(line, sizeof line, f)) { int v; if (sscanf(line, "overlay=%d", &v) == 1) { atomic_store(&g_set_overlay, v != 0); seen_overlay = 1; } else if (sscanf(line, "rumble=%d", &v) == 1) atomic_store(&g_set_rumble, v != 0);
         else if (sscanf(line, "touch=%d", &v) == 1) { atomic_store(&g_set_touch, v != 0); seen_touch = 1; }
         else if (sscanf(line, "fps=%d", &v) == 1) atomic_store(&g_set_fps, v != 0);
@@ -223,6 +234,8 @@ static void settings_load(void) {
         else if (sscanf(line, "menu_autohide=%d", &v) == 1) atomic_store(&g_set_menu_autohide, v != 0);
         else if (sscanf(line, "lan=%d", &v) == 1) atomic_store(&g_set_lan, v != 0);
         else if (sscanf(line, "lan_ps=%d", &v) == 1) atomic_store(&g_set_lan_ps, v != 0);
+        else if (!strncmp(line, "vk_driver=", 10)) { snprintf(g_set_vk_driver, sizeof g_set_vk_driver, "%s", line + 10); g_set_vk_driver[strcspn(g_set_vk_driver, "\r\n")] = 0; }
+        else if (!strncmp(line, "vk_driver_dir=", 14)) { snprintf(g_set_vk_driver_dir, sizeof g_set_vk_driver_dir, "%s", line + 14); g_set_vk_driver_dir[strcspn(g_set_vk_driver_dir, "\r\n")] = 0; }
         else if (!strncmp(line, "lan_name=", 9)) { pthread_mutex_lock(&g_lan_mu); snprintf(g_lan_name, sizeof g_lan_name, "%.*s", 32, line + 9); g_lan_name[strcspn(g_lan_name, "\r\n")] = 0; dm_lan_name_cut(g_lan_name); pthread_mutex_unlock(&g_lan_mu); }   // the Multiplayer tab's User Name
         else if (!strncmp(line, "ui=", 3)) {   // ui=<layout>,<control>,<x>,<y>,<size>[,<hidden>]: x, y in 1/10000 of the window (-1 the layout's place), size in 1/1000
             char lay[16], name[32]; int x, y, z, hid = 0, l, i;
@@ -236,6 +249,8 @@ static void settings_load(void) {
         else if (sscanf(line, "menu_y=%d", &v) == 1 && v >= 0 && v <= 10000) { int m = ctl_named("menu"); for (int l = 0; l < 2 && m >= 0; l++) atomic_store(&g_cust[0][l][m][1], v + 1); }   // the editor
     }
     if (f) fclose(f);
+    if (g_set_vk_driver[0]) setenv("DM_VK_DRIVER", g_set_vk_driver, 1);
+    if (g_set_vk_driver_dir[0]) setenv("DM_VK_DRIVER_DIR", g_set_vk_driver_dir, 1);
     // A profile DM_TOUCH turns Touch input on at start, but only when the player has no saved choice: a settings.txt with either key wins.
     if (!seen_touch && !seen_overlay) { const char *e = getenv("DM_TOUCH"); if (e && !strcmp(e, "1")) { atomic_store(&g_set_touch, 1); atomic_store(&g_set_overlay, 0); } }
 }
@@ -252,6 +267,8 @@ static void settings_save(void) {
     fprintf(f, "menu_autohide=%d\n", atomic_load(&g_set_menu_autohide));
     fprintf(f, "lan=%d\n", atomic_load(&g_set_lan));
     fprintf(f, "lan_ps=%d\n", atomic_load(&g_set_lan_ps));
+    if (g_set_vk_driver[0]) fprintf(f, "vk_driver=%s\n", g_set_vk_driver);
+    if (g_set_vk_driver_dir[0]) fprintf(f, "vk_driver_dir=%s\n", g_set_vk_driver_dir);
     pthread_mutex_lock(&g_lan_mu); if (g_lan_name[0]) fprintf(f, "lan_name=%s\n", g_lan_name); pthread_mutex_unlock(&g_lan_mu);
     for (int l = 0; l < 2; l++) for (int i = 0; i < OV_N; i++) {
         _Atomic int *c = g_cust[0][l][i]; int x = atomic_load(&c[0]), y = atomic_load(&c[1]), z = atomic_load(&c[2]), hid = atomic_load(&c[3]);
@@ -291,7 +308,7 @@ static void go_background(void) { if (!atomic_load(&g_running) || atomic_exchang
 static void go_foreground(void) { if (!atomic_load(&g_running) || !atomic_exchange(&g_bg, 0)) return; dm_thread_background(0); dm_gfx_suspend(0); hold_sync(); dm_focus_set(2); shake_sensor(1); }
 void dm_perf_gpu_release(void);   // perf_android.c: the GPU's clock control back to its governor (DM_GPU_TURBO)
 // The clock control goes back after go_background: its dm_gfx_suspend waits for the presents in progress, and one of them could otherwise set the GPU's power control again
-static void on_pause(ANativeActivity *a) { (void)a; go_background(); dm_perf_gpu_release(); dm_lan_android_background(1); }
+static void on_pause(ANativeActivity *a) { (void)a; dm_shader_prep_save_checkpoint(); go_background(); dm_perf_gpu_release(); dm_lan_android_background(1); }
 // Back in front, the game is out of focus until the window has the input focus again (Android sends it after onResume): without this it stayed OutOfFocus for good,
 // and Blasphemous 2's Unity, which asks for focus notifications, kept its title paused and ignored every press after a trip to another app. A window losing focus while in
 // front (a system dialog, the notification shade) is OutOfFocus as on the Switch's HOME overlay
@@ -941,6 +958,8 @@ static void menu_do(int item) {
     else if (item == OVM_IMPORT) { dm_haptics_android_tap(); sp_open(); return; }
     else if (item == OVM_AUDIO) { menu_java(g_audio_menu_method, "audio output"); }
     else if (item == OVM_EXTERNAL_SIZE) { menu_java(g_external_size_menu_method, "external resolution"); }
+    else if (item == OVM_DRIVER) { menu_java(g_driver_menu_method, "GPU driver"); }
+    else if (item == OVM_SHADERS) { dm_shader_prep_reset(); atomic_fetch_add(&g_fps_ver, 1); }
     else if (item == OVM_EXIT) {   // two presses: the first arms ("Exit game?"), the second ends the game (menu_exit)
         if (atomic_exchange(&g_menu_exit_armed, 1)) menu_exit();
         dm_haptics_android_tap(); dm_overlay_redraw(); return;
@@ -1403,6 +1422,11 @@ static void touch_log(const dm_touch *t, int n) {   // DM_TOUCH_LOG=1: a line pe
 }
 static void touch_event(AInputEvent *e) {
     ANativeWindow *w = phone_window(); float W = w ? (float)ANativeWindow_getWidth(w) : 1, H = w ? (float)ANativeWindow_getHeight(w) : 1;
+    if (dm_shader_prep_active()) {
+        int act = AMotionEvent_getAction(e) & AMOTION_EVENT_ACTION_MASK;
+        if (act == AMOTION_EVENT_ACTION_DOWN && W > 0 && H > 0) dm_shader_prep_touch(AMotionEvent_getX(e, 0) / W, AMotionEvent_getY(e, 0) / H);
+        return;
+    }
     if (atomic_load(&g_tx_on)) { tx_touch(e, W, H); return; }   // the text entry's keys
     if (atomic_load(&g_menu)) { if (atomic_load(&g_edit)) ed_touch(e, W, H); else if (atomic_load(&g_sp_on)) sp_touch(e, W, H); else menu_touch(e, W, H); return; }
     int act = AMotionEvent_getAction(e) & AMOTION_EVENT_ACTION_MASK, ai = AMotionEvent_getAction(e) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
@@ -1504,6 +1528,10 @@ static int handle_event(AInputEvent *e) {
     if (type == AINPUT_EVENT_TYPE_KEY) {
         if (atomic_load(&g_tx_on)) return tx_key(e);   // the text entry takes every key while it is open
         int32_t k = AKeyEvent_getKeyCode(e), down = AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_DOWN;
+        if (dm_shader_prep_active()) {
+            if (down && (k == AKEYCODE_BACK || k == AKEYCODE_BUTTON_B || k == AKEYCODE_BUTTON_START || k == AKEYCODE_MENU || k == AKEYCODE_BUTTON_MODE)) dm_shader_prep_skip();
+            return 1;
+        }
         if (k == AKEYCODE_BACK || k == AKEYCODE_BUTTON_MODE || k == AKEYCODE_MENU) {   // the menu, both ways (Back would otherwise finish the activity, and the game with it)
             if (down && AKeyEvent_getRepeatCount(e) == 0) { if (atomic_load(&g_menu)) menu_close(); else menu_open(k == AKEYCODE_BACK ? -1 : 0); }
             return 1;
@@ -1753,6 +1781,7 @@ static void *host_thread(void *a) {
     (void)a;
     char mods[600]; snprintf(mods, sizeof mods, "%s/mods", g_root);
     char *argv[] = {"dmhost", mods, NULL};
+    dm_shader_prep_run();
     atomic_store(&g_running, 1);
     int rc = main(2, argv);
     LOG("host returned %d", rc);
@@ -1889,28 +1918,9 @@ static int romfs_readable(ANativeActivity *act, int sdk) {   // 0: the game cann
     LOG("RomFS: %s, outside the app's files folder (%s granted)", r, what);
     return 1;
 }
-__attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActivity *act, void *saved, size_t saved_size) {
-    (void)saved; (void)saved_size;
-    g_act = act;
-    int sdk; { AConfiguration *cfg = AConfiguration_new(); AConfiguration_fromAssetManager(cfg, act->assetManager); g_dpi = AConfiguration_getDensity(cfg); sdk = AConfiguration_getSdkVersion(cfg); AConfiguration_delete(cfg); }
-    act->callbacks->onNativeWindowCreated = on_window_created; act->callbacks->onNativeWindowDestroyed = on_window_destroyed;
-    act->callbacks->onInputQueueCreated = on_queue_created; act->callbacks->onInputQueueDestroyed = on_queue_destroyed;
-    act->callbacks->onPause = on_pause; act->callbacks->onResume = on_resume; act->callbacks->onWindowFocusChanged = on_window_focus; act->callbacks->onDestroy = on_destroy;
-    ANativeActivity_setWindowFlags(act, AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_FULLSCREEN, 0);
-    static int started; if (started++) return;   // a second onCreate (configuration change) keeps the running game
-    JNIEnv *env = act->env;
-    jclass activity_class = (*env)->GetObjectClass(env, act->clazz);
-    if (activity_class) g_audio_menu_method = (*env)->GetMethodID(env, activity_class, "openAudioMenu", "()V");
-    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    if (activity_class) g_external_size_menu_method = (*env)->GetMethodID(env, activity_class, "openExternalCanvasMenu", "()V");
-    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    if (activity_class) (*env)->DeleteLocalRef(env, activity_class);
-    snprintf(g_root, sizeof g_root, "%s", act->externalDataPath ? act->externalDataPath : act->internalDataPath);
+static int g_sdk;
+static void boot_after_obb(ANativeActivity *act, JNIEnv *env, int sdk) {
     char p[700];
-    snprintf(p, sizeof p, "%s/log.txt", g_root); char prev[720]; snprintf(prev, sizeof prev, "%s/log.prev.txt", g_root); rename(p, prev);
-    if (!freopen(p, "w", stderr)) __android_log_print(ANDROID_LOG_ERROR, "dmhost", "cannot write %s", p);
-    setvbuf(stderr, NULL, _IOLBF, 0);
-    log_build_line(sdk);
     setenv("DM_ROOT", g_root, 1);
     snprintf(p, sizeof p, "%s/RomFS", g_root); setenv("DM_ROMFS", p, 0);
     snprintf(p, sizeof p, "%s/save", act->internalDataPath); mkdir(p, 0700); setenv("DM_SAVE", p, 0);
@@ -1939,8 +1949,8 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     unsetenv("DM_CTL");   // a release build takes no remote key presses (the control file is a development tool)
 #endif
     // the save manager's requests (saves_android.c), before the host mounts the save: an import chosen in the menu or pushed by porter, an export porter asks for
-    if (dm_saves_start(g_root)) { LOG("[saves] the request asked the app to end: the game is not started"); g_quit = 1; return; }
-    if (!romfs_readable(act, sdk)) { g_quit = 1; return; }   // after the save manager's requests, which need no RomFS
+    if (dm_saves_start(g_root)) { LOG("[saves] the request asked the app to end: the game is not started"); g_quit = 1; act_finish(act); return; }
+    if (!romfs_readable(act, sdk)) { g_quit = 1; act_finish(act); return; }   // after the save manager's requests, which need no RomFS
     settings_load(); dm_haptics_android_start(act, atomic_load(&g_set_rumble));
     if (g_lan_name[0]) dm_lan_set_name(g_lan_name);   // the User Name the player typed in an earlier run: the name other players see
     dm_lan_android_power_save(atomic_load(&g_set_lan_ps));   // (before the Wi-Fi lock is first taken)
@@ -1959,4 +1969,74 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     if (stk != MAP_FAILED) { mprotect(stk, guard, PROT_NONE); pthread_attr_setstack(&at, stk + guard, ssz); } else pthread_attr_setstacksize(&at, ssz);
     if (pthread_create(&t, &at, host_thread, NULL)) LOG("[RED] cannot start the host thread"); else pthread_detach(t);
     pthread_attr_destroy(&at);
+}
+static void *obb_extract_thread(void *arg) {
+    dm_obb_job *job = arg;
+    pthread_setname_np(pthread_self(), "obb extract");
+    int ok = dm_obb_run_job(g_act, g_root, job);
+    free(job);
+    dm_obb_notify_finished(g_act, ok);
+    return NULL;
+}
+JNIEXPORT void JNICALL Java_org_nx2a_GameActivity_nativeContinueBoot(JNIEnv *env, jclass cls, jboolean ok) {
+    (void)cls;
+    if (!ok) {
+        LOG("[RED] [obb] failed to extract OBB archive; not starting game");
+        g_quit = 1;
+        if (g_act) act_finish(g_act);
+        return;
+    }
+    if (g_act) boot_after_obb(g_act, env, g_sdk);
+}
+__attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActivity *act, void *saved, size_t saved_size) {
+    (void)saved; (void)saved_size;
+    g_act = act;
+    int sdk; { AConfiguration *cfg = AConfiguration_new(); AConfiguration_fromAssetManager(cfg, act->assetManager); g_dpi = AConfiguration_getDensity(cfg); sdk = AConfiguration_getSdkVersion(cfg); AConfiguration_delete(cfg); }
+    g_sdk = sdk;
+    act->callbacks->onNativeWindowCreated = on_window_created; act->callbacks->onNativeWindowDestroyed = on_window_destroyed;
+    act->callbacks->onInputQueueCreated = on_queue_created; act->callbacks->onInputQueueDestroyed = on_queue_destroyed;
+    act->callbacks->onPause = on_pause; act->callbacks->onResume = on_resume; act->callbacks->onWindowFocusChanged = on_window_focus; act->callbacks->onDestroy = on_destroy;
+    ANativeActivity_setWindowFlags(act, AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_FULLSCREEN, 0);
+    static int started; if (started++) return;   // a second onCreate (configuration change) keeps the running game
+    JNIEnv *env = act->env;
+    jmethodID m_obb_done = NULL;
+    jclass activity_class = (*env)->GetObjectClass(env, act->clazz);
+    if (activity_class) g_audio_menu_method = (*env)->GetMethodID(env, activity_class, "openAudioMenu", "()V");
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (activity_class) g_external_size_menu_method = (*env)->GetMethodID(env, activity_class, "openExternalCanvasMenu", "()V");
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (activity_class) g_driver_menu_method = (*env)->GetMethodID(env, activity_class, "openDriverMenu", "()V");
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (activity_class) m_obb_done = (*env)->GetMethodID(env, activity_class, "onObbFinished", "(Z)V");
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (activity_class) (*env)->DeleteLocalRef(env, activity_class);
+    snprintf(g_root, sizeof g_root, "%s", act->externalDataPath ? act->externalDataPath : act->internalDataPath);
+    char p[700];
+    snprintf(p, sizeof p, "%s/log.txt", g_root); char prev[720]; snprintf(prev, sizeof prev, "%s/log.prev.txt", g_root); rename(p, prev);
+    if (!freopen(p, "w", stderr)) __android_log_print(ANDROID_LOG_ERROR, "dmhost", "cannot write %s", p);
+    setvbuf(stderr, NULL, _IOLBF, 0);
+    log_build_line(sdk);
+    dm_obb_job obb_job;
+    if (dm_obb_find_pending(act, g_root, &obb_job)) {
+        if (m_obb_done) {
+            dm_obb_job *heap_job = malloc(sizeof *heap_job);
+            if (!heap_job) { LOG("[RED] [obb] out of memory starting extractor"); g_quit = 1; return; }
+            *heap_job = obb_job;
+            pthread_t ot;
+            if (pthread_create(&ot, NULL, obb_extract_thread, heap_job)) {
+                free(heap_job);
+                LOG("[RED] [obb] cannot start extractor thread");
+                g_quit = 1;
+                return;
+            }
+            pthread_detach(ot);
+            return;
+        }
+        if (!dm_obb_run_job(act, g_root, &obb_job)) {
+            LOG("[RED] [obb] failed to extract OBB archive; not starting game");
+            g_quit = 1;
+            return;
+        }
+    }
+    boot_after_obb(act, env, sdk);
 }

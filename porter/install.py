@@ -322,3 +322,40 @@ def install(apk, data, adb_exe, serial=None, replace_signer=False, romfs_at=None
         if lock: lock.close()
     PROG.end(f'{man["name"]} on {model or dev}')
     say(f'installed: open "{man["name"]}" on the device')
+
+
+def install_obb(apk, obb_path, adb_exe, serial=None, replace_signer=False):
+    """Install apk and push main.<versionCode>.<package>.obb to /sdcard/Android/obb/<package>/."""
+    apk, obb_path = Path(apk), Path(obb_path)
+    if not apk.is_file(): raise BuildError(f'no APK: {apk}')
+    if not obb_path.is_file(): raise BuildError(f'no OBB: {obb_path}')
+    if not adb_exe: raise BuildError('adb not found: install Android platform-tools, or set its path with `porter config adb <path>`')
+    m = re.fullmatch(r'main\.(\d+)\.([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)\.obb', obb_path.name)
+    if not m: raise BuildError(f'OBB file must be named main.<versionCode>.<package>.obb: {obb_path.name}')
+    package = m.group(2)
+    obb_dir = f'/sdcard/Android/obb/{package}'
+    remote = f'{obb_dir}/{obb_path.name}'
+    adb = Adb(adb_exe, serial, log=say)
+    PROG.stage('install OBB', step='finding the device')
+    lock = None
+    try:
+        dev = adb.pick(); lock = adb.hold(paths.user_dir())
+        model = adb.prop('ro.product.model')
+        say(f'device: {model or dev} ({dev}), GPU {adb.gpu() or "unknown"}')
+        sz = obb_path.stat().st_size
+        free = adb.free_bytes()
+        if free is not None and sz > free: raise BuildError(f'the device has {free / 2**30:.1f} GB free; the OBB needs {sz / 2**30:.1f} GB')
+        PROG.set(step=f'installing {apk.name}')
+        adb.install(apk, package, replace_signer=replace_signer)
+        PROG.set(step=f'pushing {obb_path.name} ({sz / 2**30:.2f} GB)')
+        adb.shell(f'mkdir -p {shlex.quote(obb_dir)} && rm -f {shlex.quote(obb_dir)}/main.*.{shlex.quote(package)}.obb')
+        adb.push_file(obb_path, remote)
+        got = adb.shell(f'stat -c %s {shlex.quote(remote)}').strip()
+        if not got.isdigit() or int(got) != sz:
+            raise BuildError(f'OBB size mismatch on device ({got} != {sz})')
+    except AdbError as e:
+        raise BuildError(str(e)) from e
+    finally:
+        if lock: lock.close()
+    PROG.end(f'{obb_path.name} on {model or dev}')
+    say(f'installed APK + OBB for {package}')

@@ -252,6 +252,7 @@ DM_SAVE	str		app	?	saves_android.c nvn_mtl.m hle_fs.c	the save folder (the Andro
 DM_SCREEN_MATCH	str		debug,ios	?	front_mac.m	
 DM_SF_TRACE	str		debug	?	hle_sf.c	
 DM_SHADER_CBUF_BOUNDS	bool	0	profile	start	shader_vk.py	1 = translator treats RZ-based LDC offsets as unsigned absolute and clamps folded constant-buffer loads to the 64 KiB bank (shader_vk.py)
+DM_SHADER_PREP	bool	1	profile	start	shader_prep_android.c	1 = skippable and resumable first-run shader and compute pipeline warm-up before starting the game (shader_prep_android.c)
 DM_SHAKE_G	float		debug	start	front_android.c DmGamepad.m	how hard (in G beyond gravity, 1.5 by default) the device must be shaken for the controller's six-axis sensor to be shaken (`DM_BTN_SHAKE`, `host/hle_hid.c`; Super Mario Odyssey's cap throw). Each detected shake logs `front end: device shaken (peak … G)`; `ctl.txt` `Shake~0.4` shakes it without the 
 DM_SHARED_FONT	str		porter	?	hle_sdk16.c	the standard shared font the player chose (porter --shared-font)
 DM_SHARED_FONT_EXT	str		porter	?		the Nintendo extension shared font the porter made (nintendo_ext.ttf)
@@ -293,6 +294,7 @@ DM_TOUCH_STATES	int		profile	start	hle_hid.c	GetTouchScreenStates hands back thi
 DM_UDC_SELFTEST	str		debug,ios	?	nvn_mtl.m	
 DM_UID	str		profile	start	hle_account.c front_android.c	the local user's Uid low word in hex (1-16 digits), or auto: a random value made once per install (uid.txt in internal storage); each device needs its own for local multiplayer, because Pokémon Sword and Shield put the Uid in the advertise data and skip a network that advertises their own user
 DM_UI_LANG	str		app	start	front_android.c	overlay UI language: unset follows the device locale (persist.sys.locale / ro.product.locale); any value starting with "z" ("zh", "zh-CN", "zh-TW") gives Chinese, anything else English. The Chinese strings are Simplified, so every zh* locale gets Simplified Chinese
+DM_UI_THEME	str		profile	start	gfx_vk_present.c	overlay UI palette name: unset keeps the default nx2android palette; "lumiose" selects deep night navy, emerald cyan and gold accents
 DM_UNBUFFERED	bool	1	debug	start	front_android.c	0 = motion events (sticks, the d-pad hat, touch moves) come batched to the view's frames as before; default asks for unbuffered dispatch (View.requestUnbufferedDispatch, Android 11+) for joystick and pointer sources
 DM_VK_ALPHA_TEST	bool	0	profile	start	gfx_vk_exec_draws.inc	1 = apply NVN's alpha test (SetAlphaTest / SetAlphaRef): fragments whose colour-0 alpha fails the comparison are discarded
 DM_VK_ASYNC_PIPE	bool	1	profile	live	gfx_vk_exec.c	0 = new pipelines are built on the replay thread, not in the background
@@ -315,6 +317,7 @@ DM_VK_DEFER_CLEAR	bool	0	profile	live	gfx_vk_exec.c	opt-in (default 0): on 0-dra
 DM_VK_DISPLAY_STORAGE	bool	0	profile	start	gfx_vk_tex.c	1 = a display texture may also be bound as a storage image without the NVN IMAGE flag (gfx_vk_tex.c)
 DM_VK_DQ_SPIN	bool		debug	start	gfx_vk_dq.c	the two-stage replay's threads wait for each other in sched_yield loops, as before they spun briefly and then slept (A/B)
 DM_VK_DRIVER	str		porter	start	gfx_vk_core.c	the Vulkan driver library in the APK (porter --vulkan-driver, e.g. Turnip)
+DM_VK_DRIVER_DIR	str		app	start	gfx_vk_core.c	directory holding a custom Vulkan driver library selected in-app (defaults to the APK native library directory)
 DM_VK_DYN_UBO	bool		debug	start	gfx_vk_shader.c	no dynamic uniform-buffer offsets (descriptor reuse drops)
 DM_VK_FDZ	bool	1	profile	live	gfx_vk_exec.c	no fragment-depth variants: draws that test a depth buffer a fragment shader wrote through `gl_FragDepth` (in the last two presents) normally get a variant of their fragment shader that writes `gl_FragDepth = gl_FragCoord.z`, the same depth tested after the shader, out of Adreno's early culling, whi
 DM_VK_FEEDBACK_COPY	bool		profile	start	gfx_vk_exec.c	a draw that samples an attachment of its own pass (a feedback loop Vulkan leaves undefined) samples a copy made before it (1) or the attachment in place (0); unset: the feedback_copy quirk row decides (on for PowerVR)

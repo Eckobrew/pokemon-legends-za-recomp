@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from porter.driver import library as driver_lib
-from porter import config, datapack, dumps, fpslocker, install, mods, paths, profiles, product_cache, romfs_list, romfs_pack, toolchain
+from porter import config, datapack, dumps, fpslocker, install, mods, nup_input, obb, paths, profiles, product_cache, romfs_list, romfs_pack, toolchain
 from porter.adb import NO_ADB, Adb, AdbError
 from porter.paths import DM, NXNATIVE
 from porter.upstream import BuildError, PROG, android_profile, game, nacp, nsp, profile_guess, say, settings_registry, trinity, uepak
@@ -78,6 +78,7 @@ class Options:
     no_menu_button: bool = False       # no on-screen menu button: DM_MENU_BUTTON=0 in env.txt (dm/android/front_android.c g_menu_btn); Back opens the menu (issue #397)
     native_keyboard: bool = False      # optional Unicode Android IME (requires SDK/JDK)
     external_display: bool = False     # compile the optional external-screen activity with the Android SDK
+    obb: bool = False                  # pack data pack into main.<versionCode>.<package>.obb
     vercode_offset: int = 0            # added to the APK's versionCode: a rebuild of the same game version installs over a build with a higher one (version_code)
     stack_headroom: int = None         # GB more stack region (stack_headroom): a game that makes many threads with big stacks fills the 256 MB one
     alias_headroom: int = None         # GB more alias region (alias_headroom); None: ALIAS_HEADROOM for a version the profile was not brought up on, none for one it was
@@ -284,6 +285,29 @@ def inspect(folder, keys=None):
     game, update and DLC in one file). keys: prod.keys (default: the configured one), which reads the title ID of a dump with neither a ticket nor a [title ID] tag (an untagged cartridge
     dump) from its NCA headers"""
     p = Path(folder).expanduser().resolve()
+    nup = p if nup_input.is_nup(p) else (nup_input.find_single_nup(p) if p.is_dir() else None)
+    if nup:
+        ni = nup_input.inspect_nup(nup)
+        app = ni['app']
+        g, ap = profiles.by_title(app)
+        info = dict(title_id=ni['title_id'], base=ni['base'], updates=ni['updates'], dlc=ni['dlc'], profile=None, android=None,
+                    versions=ni['versions'], pack=None, supported=False, reason='', compressed=[], container='nup')
+        info['experimental'] = not (g and ap)
+        if not g:
+            info['reason'] = f'no game profile for {app:016X}: this game is not supported yet'
+            return info
+        builds = g.builds()
+        have = ni['versions']
+        pack = max(have, key=nsp.vnum)
+        info.update(profile=g.id, name=g.get('name', g.id), versions=have, pack=pack,
+                    registered={v: b.get('display', '') for v, b in builds.items()}, derived=pack not in builds)
+        if not ap:
+            info['reason'] = f'{g.get("name", g.id)} has a game profile (iOS) but is not ported to Android yet'
+            return info
+        info.update(android=profiles.entry(g, ap).as_dict(), supported=True)
+        if pack not in builds:
+            info['reason'] = f'{pack} is not a version the profile was brought up on ({", ".join(builds)}): it is packed from a derived profile'
+        return info
     app, fam = nsp.scan_nsps(p if p.is_dir() else p.parent, dumps.EXTS, keys or config.load().get('keys'), only=None if p.is_dir() else p)
     g, ap = profiles.by_title(app)
     files = [fam['base'], *(p for _, p in fam['updates']), *(p for _, _, p in fam['dlc'])]
@@ -338,8 +362,11 @@ class Port:
         elif not o.folder.is_dir(): raise BuildError(f'not a folder: {o.folder}')
         version_code('v0', o.vercode_offset); alias_headroom_gb(o.alias_headroom); stack_headroom_gb(o.stack_headroom)   # an offset or headroom out of range fails now, not after the shaders
         self.driver_system = str(o.vulkan_driver) == 'system'   # --vulkan-driver system: the device's driver even when the profile asks for Turnip
+        self.driver_meta = None
         if self.driver_system: o.vulkan_driver = None
         if o.vulkan_driver:   # a .so, or a driver's folder with its meta.json (porter/driver.py library)
+            orig_drv = Path(o.vulkan_driver).expanduser().resolve()
+            if orig_drv.is_dir() and (orig_drv / 'meta.json').is_file(): self.driver_meta = orig_drv / 'meta.json'
             o.vulkan_driver, about = driver_lib(o.vulkan_driver); say(f'Vulkan driver: {about}')
         if o.pipelines:   # the prewarm reads it beside the device's own record (gfx_vk_exec_pipelines.inc prewarm_start): checked here, so a wrong file fails the port, not the boot
             o.pipelines = Path(o.pipelines).expanduser().resolve()
@@ -362,10 +389,13 @@ class Port:
         if fw := o.firmware or self.cfg.get('firmware'):
             o.firmware = Path(fw).expanduser().resolve()
             if not o.firmware.is_dir(): raise BuildError(f'--firmware: not a folder: {o.firmware}')
+        self.nup = nup_input.is_nup(getattr(o, 'dump', None) or Path('')) and o.dump or nup_input.find_single_nup(o.folder)
+        if self.nup: o.dump = self.nup
+        need_keys = (not self.nup) or bool(o.firmware)
         keys = o.keys or self.cfg.get('keys')
-        if not keys: raise BuildError('no prod.keys: give -k / --keys, or set it once with `porter config keys <path>`')
-        o.keys = Path(keys).expanduser().resolve()
-        try: self.tools = toolchain.require(self.cfg, str(o.keys), adb=o.install)
+        if need_keys and not keys: raise BuildError('no prod.keys: give -k / --keys, or set it once with `porter config keys <path>`')
+        o.keys = Path(keys).expanduser().resolve() if keys else None
+        try: self.tools = toolchain.require(self.cfg, str(o.keys) if o.keys else None, adb=o.install, need_keys=need_keys)
         except toolchain.ToolError as e: raise BuildError(str(e)) from e
         o.out = Path(o.out or self.cfg.get('out') or o.folder).expanduser().resolve()
         # the chosen dotnet first on PATH, in this process too: Windows finds a program by the parent's PATH, not the one passed to the child (upstream runs `dotnet` by name)
@@ -376,7 +406,8 @@ class Port:
 
         try:
             self.inputs()
-            PROG.plan(1 + len(self.versions) + bool(self.fam['dlc']) + bool(o.firmware and self.ap.sysdata) + bool(o.fps60) + bool(o.mods) + 6 + bool(o.install))   # nx_extract, the versions, the DLC, the system data, 60 fps, mods, rewrite / split / Vulkan shaders / host / APK / data, install (unpack adds its own)
+            ext_steps = (len(self.versions) + bool(self.fam['dlc'])) if self.nup else (1 + len(self.versions) + bool(self.fam['dlc']))
+            PROG.plan(ext_steps + bool(o.firmware and self.ap.sysdata) + bool(o.fps60) + bool(o.mods) + 6 + bool(o.install))   # nx_extract, the versions, the DLC, the system data, 60 fps, mods, rewrite / split / Vulkan shaders / host / APK / data, install (unpack adds its own)
             self.extract()
         finally: self.drop_unpacked()   # a failed run leaves no decompressed dumps behind either
         self.check_graphics()
@@ -392,7 +423,8 @@ class Port:
         nsp.rmtree(self.work / 'tmp')
         self.result.update(title_id=self.g.id, name=self.app_name, package=self.package, version=self.pkg_ver, display=self.display, language=self.lang,
                            status=self.ap.status, derived=bool(self.derived), installed=bool(o.install))
-        say(f'done: {self.result["apk"]} and {self.result["data"]}')
+        extra_done = f' + {self.result["obb"]}' if self.result.get('obb') else ''
+        say(f'done: {self.result["apk"]} and {self.result["data"]}{extra_done}')
         if self.derived: say(f'[RED] {self.derived}: the port is built from a derived profile and may not run as the profile\'s tested version does'
                              + (f'; {self.derived_mem}' if self.derived_mem else ''))
         for x in self.lost: say(f'[RED] {x}')
@@ -401,8 +433,13 @@ class Port:
     # ---- inputs: the folder's games and versions, the profile, the version to pack ----
     def inputs(self):
         o = self.o
-        say(f'game folder: {o.folder}')
-        self.app, self.fam = nsp.scan_nsps(o.folder, dumps.EXTS, o.keys, only=getattr(o, 'dump', None))
+        say(f'game folder: {o.folder}' + (f' (NUP: {self.nup.name})' if self.nup else ''))
+        if self.nup:
+            self.nup_info = nup_input.inspect_nup(self.nup)
+            self.app = self.nup_info['app']
+            self.fam = {'base': self.nup, 'updates': [], 'dlc': [(int(d['title_id'], 16), 0, self.nup) for d in self.nup_info['dlc']]}
+        else:
+            self.app, self.fam = nsp.scan_nsps(o.folder, dumps.EXTS, o.keys, only=getattr(o, 'dump', None))
         # --program N: program N of a multi-program application (Piczle Lines DX Bundle: its launcher, program 0, starts games 1 and 2 with oe::ExecuteProgram, and the host runs one
         # program), ported as an app of its own: the profile, work folder and package are title ID + N's, and nx_extract takes that program's NCA
         nsp.PROGRAM = getattr(o, 'program', 0) or 0
@@ -429,7 +466,7 @@ class Port:
             else: say("[RED] the profile asks for Mesa's Turnip driver (vulkan_driver turnip), and none was found: the device's own driver is used. "
                       "Give one with --vulkan-driver <libvulkan_freedreno.so>, or porter config turnip <path>")
         builds, need = g.builds(), g.words('shader_versions')
-        have = nsp.nsp_versions(self.fam, builds)
+        have = {v: {} for v in self.nup_info['versions']} if self.nup else nsp.nsp_versions(self.fam, builds)
         self.derived, self.derived_mem, self.lost = '', '', []
         if self.provisional:   # the version the survey saw
             self.pkg_ver = o.version or g.get('package')
@@ -446,7 +483,7 @@ class Port:
         self.aw = self.work / 'android'; self.logs = self.work / 'logs'
         for d in (self.aw, self.logs, self.work / 'tmp'): d.mkdir(parents=True, exist_ok=True)
         # DM_GAME picks the profile for every tool; WORK keeps their temporary folders inside the build folder (the shader translator writes thousands of files)
-        self.env.update(DM_GAME=g.id, DM_ROOT=str(self.work), WORK=str(self.work / 'tmp'))
+        self.env.update(DM_GAME=g.id, DM_ROOT=str(self.work), WORK=os.environ.get('NX2A_SCRATCH') or str(self.work / 'tmp'))
 
     def check_space(self):
         """Stop before extracting when the game folder's drive cannot hold the port: a build folder takes about 1 to 2 times the game files (NEO 7.0 GB of 6.8,
@@ -495,25 +532,42 @@ class Port:
     # ---- extract: nx_extract, each version the shaders come from, the DLC ----
     def extract(self):
         o, g = self.o, self.g
-        picks = nsp.pick_nsps(self.fam, self.have, self.versions)
-        ex = self.work / 'extract'; ex.mkdir(parents=True, exist_ok=True)
-        need = sum(dumps.size(p) * (2 if dumps.compressed(p) else 1) for p in {p for b, u in picks.values() for p in (b, u) if p}) / 2**30 + 6
-        if nsp.free_gb(self.work) < need and not all((ex / v).exists() for v in self.versions): raise BuildError(f'less than {need:.0f} GB free on the volume of {self.work}')
-        # NSZ / XCZ: only what a stage will read is decompressed, all in one stage before nx_extract runs (a version nsp.extract reuses reads nothing)
-        fresh = lambda v: (ex / v / 'ExeFS/main').exists() and (ex / v / 'RomFS' / g.get('romfs_marker')).exists()   # nsp.extract's reuse test
-        zdlc = [p for _, _, p in self.fam['dlc'] if dumps.compressed(p)]
-        # extract_aoc keys its reuse on the names, sizes and times of the NSPs it reads, decompressed ones here: with NSZ / XCZ DLC, porter keys it on those files instead
-        dkey = nsp.fingerprint(sorted((t, p.name, p.stat().st_size, p.stat().st_mtime_ns) for t, _, p in self.fam['dlc']),
-                               ('files', [NXNATIVE / 'dm/tools/nx_extract' / f for f in ('Program.cs', 'nx_extract.csproj')]))
-        dkf = self.work / 'aoc.dumps.key'
-        dlc_reused = bool(zdlc) and (self.work / 'aoc').is_dir() and nsp.reused(dkf, dkey) is not None
-        m = self.unpack([p for v in self.versions if not fresh(v) for p in picks[v] if p] + ([] if dlc_reused else zdlc)
-                        + ([self.fam['base']] if not dlc_reused and self.fam['base'] in zdlc else []))   # the merged dump is its DLC's source: extract_aoc compares its paths against the base's, so the base is decompressed too — even when every version's extraction is reused
-        picks = {v: tuple(m.get(p, p) if p else None for p in bu) for v, bu in picks.items()}
-        PROG.stage('build nx_extract')
-        nx = nsp.build_nx_extract(NXNATIVE, self.work, self.logs, self.env)
-        PROG.end()
-        self.dirs = {ver: nsp.extract(nx, o.keys, ex, ver, *picks[ver], None, self.logs, g) for ver in self.versions}
+        if self.nup:
+            ex = self.work / 'extract'; ex.mkdir(parents=True, exist_ok=True)
+            self.dirs = {}
+            self.aoc = None
+            for ver in self.versions:
+                PROG.stage(f'extract NUP {ver}', step=self.nup.name)
+                gdir, adir = nup_input.extract_nup(self.nup, ex, ver, self.work / 'aoc',
+                                                   progress=lambda d, t, b: PROG.set(step=f'{d:,}/{t:,} files ({b / 2**30:.2f} GB)'))
+                self.dirs[ver] = gdir
+                if adir: self.aoc = adir
+                PROG.end(f'{gdir.name} ready')
+            if self.fam['dlc']:
+                PROG.stage('extract DLC'); PROG.end(f'{len(self.fam["dlc"])} DLC from NUP')
+            picks = {v: (self.nup, None) for v in self.versions}
+            m = {}
+            nx = None
+        else:
+            picks = nsp.pick_nsps(self.fam, self.have, self.versions)
+            ex = self.work / 'extract'; ex.mkdir(parents=True, exist_ok=True)
+            need = sum(dumps.size(p) * (2 if dumps.compressed(p) else 1) for p in {p for b, u in picks.values() for p in (b, u) if p}) / 2**30 + 6
+            if nsp.free_gb(self.work) < need and not all((ex / v).exists() for v in self.versions): raise BuildError(f'less than {need:.0f} GB free on the volume of {self.work}')
+            # NSZ / XCZ: only what a stage will read is decompressed, all in one stage before nx_extract runs (a version nsp.extract reuses reads nothing)
+            fresh = lambda v: (ex / v / 'ExeFS/main').exists() and (ex / v / 'RomFS' / g.get('romfs_marker')).exists()   # nsp.extract's reuse test
+            zdlc = [p for _, _, p in self.fam['dlc'] if dumps.compressed(p)]
+            # extract_aoc keys its reuse on the names, sizes and times of the NSPs it reads, decompressed ones here: with NSZ / XCZ DLC, porter keys it on those files instead
+            dkey = nsp.fingerprint(sorted((t, p.name, p.stat().st_size, p.stat().st_mtime_ns) for t, _, p in self.fam['dlc']),
+                                   ('files', [NXNATIVE / 'dm/tools/nx_extract' / f for f in ('Program.cs', 'nx_extract.csproj')]))
+            dkf = self.work / 'aoc.dumps.key'
+            dlc_reused = bool(zdlc) and (self.work / 'aoc').is_dir() and nsp.reused(dkf, dkey) is not None
+            m = self.unpack([p for v in self.versions if not fresh(v) for p in picks[v] if p] + ([] if dlc_reused else zdlc)
+                            + ([self.fam['base']] if not dlc_reused and self.fam['base'] in zdlc else []))   # the merged dump is its DLC's source: extract_aoc compares its paths against the base's, so the base is decompressed too — even when every version's extraction is reused
+            picks = {v: tuple(m.get(p, p) if p else None for p in bu) for v, bu in picks.items()}
+            PROG.stage('build nx_extract')
+            nx = nsp.build_nx_extract(NXNATIVE, self.work, self.logs, self.env)
+            PROG.end()
+            self.dirs = {ver: nsp.extract(nx, o.keys, ex, ver, *picks[ver], None, self.logs, g) for ver in self.versions}
         for d in self.dirs.values(): nsp.require_64bit(d / 'ExeFS', f'{g.get("name", g.id)} ({g.id})')
         bad = [] if self.derived else [f'{v}: {x}' for v in self.versions for x in nsp.build_mismatch(self.dirs[v], v, g)]
         if bad and self.provisional: raise BuildError(f'not the builds the provisional profile registers: {"; ".join(bad)}')
@@ -540,7 +594,9 @@ class Port:
                          f'profile registers' for x in lost_patches(g.builds(), self.game / 'ExeFS', g.words('modules'))]
             for x in self.lost: say(f'[RED] {x}')
         else: self.mem_profile()
-        if dlc_reused:
+        if self.nup:
+            pass
+        elif dlc_reused:
             PROG.stage('extract DLC'); self.aoc = self.work / 'aoc'; PROG.end(f'{len(self.fam["dlc"])} DLC, reused (inputs unchanged)')
         else:
             self.aoc = nsp.extract_aoc(nx, o.keys, NXNATIVE, self.work, self.app,
@@ -548,11 +604,11 @@ class Port:
                                            dlc=[(t, v, m.get(p, p)) for t, v, p in self.fam['dlc']]), self.logs)
             if zdlc: dkf.write_text(f'{dkey}\n')
             else: nsp.rmtree(dkf)
-        self.sysdata = self.extract_sysdata(nx)
+        self.sysdata = self.extract_sysdata(nx) if nx else None
         self.drop_unpacked()   # everything that reads them has run, and the shader stages that follow need the room
         self.base = next((self.dirs[v] for v in self.versions if picks[v][1] is None), self.dirs[self.versions[0]])
         self.app_name = o.app_name or nacp.name(self.base / 'control.nacp') or self.g.get('name', self.g.id)
-        self.display = nacp.version(self.game / 'control.nacp') or nacp.version(self.base / 'control.nacp') or '1.0'
+        self.display = nacp.version(self.game / 'control.nacp') or nacp.version(self.base / 'control.nacp') or self.g.builds().get(self.pkg_ver, {}).get('display') or '1.0'
         lang_in = o.language or self.cfg.get('language')
         self.languages = nacp.languages(self.game / 'control.nacp') or nacp.languages(self.base / 'control.nacp')
         if lang_in and lang_in.strip().lower() == 'system':
@@ -1261,7 +1317,8 @@ class Port:
         report.replace(published_report)
         product_cache.stamp(kf, key, self.dmsv, note, complete=complete, companions=(published_report,))
         PROG.end(note)
-        for d in (self.work / 'tmp').glob('shvk_*'): nsp.rmtree(d)   # the translator's work folders
+        for base in dict.fromkeys((self.work / 'tmp', Path(self.env['WORK']))):
+            for d in base.glob('shvk_*'): nsp.rmtree(d)   # the translator's work folders
 
     def pull_captures(self):
         """Shaders whose code no game file holds: the app saves each one the bundle lacks on the device (gfx_vk_shader.c vk_shader_missing), and they are
@@ -1289,7 +1346,7 @@ class Port:
         PROG.stage('host', step=f'NDK {self.tools["ndk"].name}')
         out = self.aw / ('host-debug' if self.o.debug else 'host')
         nsp.run([PY, DM / 'android/build.py', '--game', self.g.id, '--ndk', self.tools['ndk'], '--out', out, '--lib', '--jobs', str(self.o.jobs)] + ([] if self.o.debug else ['--release'])
-                + (['--adrenotools'] if self.o.vulkan_driver else []), self.logs / 'android_host.log', env=self.env)
+                + ['--adrenotools'], self.logs / 'android_host.log', env=self.env)
         self.so = out / 'libdmhost.so'
         if not self.so.is_file(): raise BuildError(f'build.py made no {self.so}')
         ph = out / 'gen' / self.g.id / 'game_profile.h'   # the profile the host was built from, for the data pack (porter host compares it with its checkout's)
@@ -1304,17 +1361,21 @@ class Port:
         icon = self.icon()
         code = version_code(self.pkg_ver, self.o.vercode_offset)
         if self.o.vercode_offset: say(f'versionCode {code} ({self.pkg_ver} + 1 + offset {self.o.vercode_offset})')
-        external = self.external_activity() if self.o.external_display or self.o.native_keyboard else []
+        want_java = self.o.external_display or self.o.native_keyboard or getattr(self.o, 'obb', False) or self.o.vulkan_driver
+        external = self.external_activity() if want_java else []
         driver = self.o.vulkan_driver
         if driver and driver.name != driver_lib_name(driver):   # packed under a lib*.so name (driver_lib_name), copied beside the host library
             driver = self.so.parent / driver_lib_name(driver); shutil.copyfile(self.o.vulkan_driver, driver)
             say(f'--vulkan-driver: {self.o.vulkan_driver.name} is packed as {driver.name} (Android extracts only lib*.so libraries)')
+        have_at = (self.so.parent / 'libadrenotools.so').is_file()
+        extra_sos = ([driver] if driver else []) + ([self.so.parent / n for n in ADRENOTOOLS_LIBS] if (driver or have_at) else [])
+        meta_asset = ['--asset', f'driver/meta.json={self.driver_meta}'] if getattr(self, 'driver_meta', None) else []
         nsp.run([PY, DM / 'android/apk/mkapk.py', self.so, self.apk_path, paths.signing_key(), '--package', self.package, '--label', self.app_name, '--lib', 'dmhost',
                  '--version-code', str(code), '--version-name', self.display]
-                + (['--landscape'] if self.ap.landscape else []) + icon + self.theme() + self.ui_font() + external + ([] if self.o.debug else ['--release'])
+                + (['--landscape'] if self.ap.landscape else []) + icon + self.theme() + self.ui_font() + meta_asset + external + ([] if self.o.debug else ['--release'])
                 + (['--game-mode-performance'] if getattr(self, 'gl', None) is False else [])   # only NVN implements the mode's pacing policy; GL keeps OEM interventions
                 + (['--wake-lock'] if self.local_play() else [])   # WAKE_LOCK only in a port with local play (the Wi-Fi lock, lan_android.c)
-                + [a for f in ([driver] + [self.so.parent / n for n in ADRENOTOOLS_LIBS] if driver else []) for a in ('--extra-so', str(f))],
+                + [a for f in extra_sos for a in ('--extra-so', str(f))],
                 self.logs / 'android_apk.log', env=self.env)
         self.result['apk'] = str(self.apk_path)
         PROG.end(f'{self.apk_path.name}, {self.apk_path.stat().st_size / 2**20:.1f} MB')
@@ -1400,7 +1461,14 @@ class Port:
                              files={**self.fps_files, **font_files, **list_files, **({'vk_pipelines.seed.bin': self.o.pipelines} if self.o.pipelines else {})}, profile_h=getattr(self, 'profile_h', None),
                              progress=lambda what: PROG.set(step=f'linking {what}'))
         self.data_path = dst; self.result['data'] = str(dst)
-        PROG.end(f'{man["files"]:,} files, {man["bytes"] / 2**30:.1f} GB')
+        self.obb_path = None
+        if getattr(self.o, 'obb', False):
+            PROG.set(step='packing OBB archive', done=0, total=max(1, man['bytes']), unit='B')
+            self.obb_path = obb.pack(dst, self.o.out, self.package, version_code(self.pkg_ver, self.o.vercode_offset),
+                                     progress=lambda d, t, note: PROG.set(step=f'packing OBB ({note})', done=d, total=t, unit='B'))
+            self.result['obb'] = str(self.obb_path)
+            say(f'OBB: {self.obb_path.name}, {self.obb_path.stat().st_size / 2**30:.2f} GB')
+        PROG.end(f'{man["files"]:,} files, {man["bytes"] / 2**30:.1f} GB' + (f' + OBB {self.obb_path.name}' if self.obb_path else ''))
 
     def button_font(self):
         """The stand-in for the system's Nintendo extension shared font: the controller-button icons in game text (U+E0E0 = A; Super Mario Bros. Wonder's menus showed '?' without it), which
@@ -1421,8 +1489,11 @@ class Port:
 
     # ---- install (optional) ----
     def install(self):
-        install.install(self.apk_path, self.data_path, self.tools['adb'], self.o.device or self.cfg.get('device'), replace_signer=self.o.replace_signer,
-                        romfs_at=self.o.romfs_at, romfs_push=self.o.romfs_push)
+        if getattr(self, 'obb_path', None):
+            install.install_obb(self.apk_path, self.obb_path, self.tools['adb'], self.o.device or self.cfg.get('device'), replace_signer=self.o.replace_signer)
+        else:
+            install.install(self.apk_path, self.data_path, self.tools['adb'], self.o.device or self.cfg.get('device'), replace_signer=self.o.replace_signer,
+                            romfs_at=self.o.romfs_at, romfs_push=self.o.romfs_push)
 
 
 def emit_result(r):   # the last JSON event of a port (the GUI's done screen); a summary line in the other modes

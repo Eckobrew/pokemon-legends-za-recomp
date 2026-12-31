@@ -113,6 +113,9 @@ __attribute__((weak)) int dm_menu_btn_autohide(void) { return 0; }
 __attribute__((weak)) float dm_menu_btn_fade(int64_t now) { (void)now; return 1.0f; }
 __attribute__((weak)) int dm_fps_opts(void) { return FPSO_DEFAULT; }   // front_android.c: the counter's options, packed (overlay_layout.h fpso_*)
 __attribute__((weak)) int dm_menu_external_size_available(void) { return 0; }
+__attribute__((weak)) int dm_menu_driver_available(void) { return 0; }
+__attribute__((weak)) int dm_menu_shaders_available(void) { return 0; }
+__attribute__((weak)) const char *dm_shader_prep_status(void) { return "Ready"; }
 __attribute__((weak)) int dm_menu_lan_available(void) { return 0; }   // front_android.c: the Multiplayer tab (overlay_layout.h OVM_LAN_*)
 __attribute__((weak)) int dm_menu_lan_text(int item, char *out, int cap) { (void)item; if (cap > 0) out[0] = 0; return 0; }
 __attribute__((weak)) int dm_overlay_fps(void) { return 0; }   // front_android.c: the pause menu's Show FPS
@@ -432,29 +435,48 @@ static void cv_text_plot(void *u, int x, int y) { const cv_ink *k = u; cv_blend(
 static void cv_text(const ov_canvas *cv, float x, float cy, const char *s, int scale, const uint8_t c[4]) {   // x: the left edge
     cv_ink k = {cv, c}; pf_draw(dm_overlay_font(), s, (int)(x + 0.5f), (int)(cy + PF_CAP * scale / 2.0f + 0.5f), scale, cv_text_plot, &k);
 }
-static const uint8_t C_WHITE[4] = {255, 255, 255, 255}, C_ACCENT[4] = {255, 60, 142, 255}, C_HOT[4] = {255, 64, 48, 255};
+static uint8_t C_WHITE[4] = {255, 255, 255, 255}, C_ACCENT[4] = {255, 60, 142, 255}, C_HOT[4] = {255, 64, 48, 255};
+static uint8_t C_BG[4] = {14, 14, 20, 236}, C_LINE[4] = {255, 255, 255, 40}, C_HI[4] = {255, 255, 255, 34}, C_DIM[4] = {200, 200, 210, 255}, C_OFF[4] = {80, 80, 92, 255},
+               C_KNOB_OFF[4] = {215, 215, 222, 255}, C_GOLD[4] = {245, 196, 81, 255}, C_ON_ACCENT[4] = {255, 255, 255, 255};
+static int g_ui_theme_init, g_ui_lumiose;
+static void ui_theme_init(void) {
+    if (g_ui_theme_init) return;
+    g_ui_theme_init = 1;
+    const char *t = getenv("DM_UI_THEME");
+    if (t && !strcmp(t, "lumiose")) {
+        g_ui_lumiose = 1;
+        uint8_t w[4] = {236, 247, 245, 255}, a[4] = {0, 229, 176, 255}, bg[4] = {9, 17, 27, 242}, ln[4] = {0, 229, 176, 80},
+                hi[4] = {0, 229, 176, 46}, dm[4] = {154, 186, 188, 255}, off[4] = {25, 44, 58, 255}, ko[4] = {184, 212, 210, 255}, oa[4] = {7, 19, 24, 255};
+        memcpy(C_WHITE, w, 4); memcpy(C_ACCENT, a, 4); memcpy(C_BG, bg, 4); memcpy(C_LINE, ln, 4);
+        memcpy(C_HI, hi, 4); memcpy(C_DIM, dm, 4); memcpy(C_OFF, off, 4); memcpy(C_KNOB_OFF, ko, 4); memcpy(C_ON_ACCENT, oa, 4);
+    }
+}
 static void ov_menu_icon(const ov_canvas *cv, const ov_ctl *c, const float b[4]) {   // the menu button: a dark pill with a ring and three bars
-    static const uint8_t fill[4] = {20, 20, 26, 170}, ring[4] = {255, 255, 255, 210};
+    ui_theme_init();
+    uint8_t fill[4] = {20, 20, 26, 170}, ring[4] = {255, 255, 255, 210};
+    if (g_ui_lumiose) { uint8_t lf[4] = {9, 17, 27, 204}, lr[4] = {0, 229, 176, 225}; memcpy(fill, lf, 4); memcpy(ring, lr, 4); }
     float r = b[3], t = fmaxf(2, r * 0.07f);
     for (int y = (int)(b[1] - b[3]) - 1; y <= (int)(b[1] + b[3]) + 1; y++) for (int x = (int)(b[0] - b[2]) - 1; x <= (int)(b[0] + b[2]) + 1; x++) {
         float d = ov_sdf(c, b, x + 0.5f - b[0], y + 0.5f - b[1]);
         cv_blend(cv, x, y, fill, 0.5f - d); cv_blend(cv, x, y, ring, fminf(0.5f - d, 0.5f + d + t));
     }
     float bw = r * 0.50f, bt = fmaxf(2, r * 0.11f), gap = r * 0.30f, cx = b[0], cy = b[1];
-    for (int k = -1; k <= 1; k++) cv_rrect(cv, cx - bw, cy + k * gap - bt / 2, cx + bw, cy + k * gap + bt / 2, bt / 2, C_WHITE);
+    for (int k = -1; k <= 1; k++) cv_rrect(cv, cx - bw, cy + k * gap - bt / 2, cx + bw, cy + k * gap + bt / 2, bt / 2, g_ui_lumiose && k == 0 ? C_GOLD : C_WHITE);
 }
 // the text entry (front_android.c front_text_input), in the pause menu's panel: the game's title for it, the field with the text and a caret, the keyboard
 // (overlay_layout.h ov_kb_*: the same rectangles the touches are tested against) with the highlighted key, and the controller's keys
 static void ov_text_panel(const ov_canvas *cv) {
     char title[128], text[256]; int sel, shift; if (!dm_text_entry(title, sizeof title, text, sizeof text, &sel, &shift)) return;
+    ui_theme_init();
     float W = (float)cv->w, H = (float)cv->h, p[4] = {0, 0, W, H}, pad = W * 0.03f;
-    static const uint8_t bg[4] = {14, 14, 20, 236}, field[4] = {255, 255, 255, 30}, key[4] = {255, 255, 255, 26}, dim[4] = {200, 200, 210, 255};
-    cv_rrect(cv, 0, 0, W, H, H * 0.03f, bg);
+    static const uint8_t field[4] = {255, 255, 255, 30}, key[4] = {255, 255, 255, 26};
+    cv_rrect(cv, 0, 0, W, H, H * 0.03f, C_BG);
+    if (g_ui_lumiose) { cv_rrect(cv, 1, 1, W - 1, 3, 1, C_LINE); cv_rrect(cv, 1, H - 3, W - 1, H - 1, 1, C_LINE); }
     int ts = (int)fmaxf(1, roundf(H * 0.045f / PF_CAP)), xs = (int)fmaxf(1, roundf(H * 0.06f / PF_CAP)), ks = (int)fmaxf(1, roundf(H * 0.05f / PF_CAP)), hs = (int)fmaxf(1, roundf(H * 0.036f / PF_CAP));
     float room = W - 4 * pad;
     while (title[0] && cv_text_w(title, ts) > room) pf_chop(title, strlen(title));   // a long title is cut
     cv_text(cv, (W - cv_text_w(title, ts)) / 2, H * 0.07f, title, ts, C_WHITE);
-    cv_rrect(cv, pad, H * 0.14f, W - pad, H * 0.27f, H * 0.02f, field);
+    cv_rrect(cv, pad, H * 0.14f, W - pad, H * 0.27f, H * 0.02f, g_ui_lumiose ? C_HI : field);
     char shown[260]; snprintf(shown, sizeof shown, "%s_", text);   // the caret
     const char *s = shown; while (*s && cv_text_w(s, xs) > room) pf_next(&s);   // the end of a long text
     cv_text(cv, 2 * pad, H * 0.205f, s, xs, C_WHITE);
@@ -465,20 +487,19 @@ static void ov_text_panel(const ov_canvas *cv) {
         cv_rrect(cv, r[0], r[1], r[0] + r[2], r[1] + r[3], r[3] * 0.18f, i == sel ? C_ACCENT : on ? field : key);
         char one[2] = {(char)ov_kb_char(i, shift), 0}; const char *l = i < 40 ? one : wide[i - 40];
         int ls = ks; while (ls > 1 && cv_text_w(l, ls) > r[2] * 0.85f) ls--;   // a wide key's word fits inside it
-        cv_text(cv, r[0] + (r[2] - cv_text_w(l, ls)) / 2, r[1] + r[3] / 2, l, ls, i == OVK_OK && i != sel ? C_ACCENT : C_WHITE);
+        cv_text(cv, r[0] + (r[2] - cv_text_w(l, ls)) / 2, r[1] + r[3] / 2, l, ls, i == sel ? C_ON_ACCENT : i == OVK_OK ? C_ACCENT : C_WHITE);
     }
     const char *k = TR("A key  B delete  Y shift  + OK  - cancel", "A 输入  B 删除  Y 大小写  + 确定  - 取消");   // one line, centred, smaller until it fits
     while (hs > 1 && cv_text_w(k, hs) > W - 2 * pad) hs--;
-    cv_text(cv, (W - cv_text_w(k, hs)) / 2, H * 0.95f, k, hs, dim);
+    cv_text(cv, (W - cv_text_w(k, hs)) / 2, H * 0.95f, k, hs, C_DIM);
 }
-static const uint8_t C_BG[4] = {14, 14, 20, 236}, C_LINE[4] = {255, 255, 255, 40}, C_HI[4] = {255, 255, 255, 34}, C_DIM[4] = {200, 200, 210, 255}, C_OFF[4] = {80, 80, 92, 255},
-                     C_KNOB_OFF[4] = {215, 215, 222, 255};
 static void cv_button(const ov_canvas *cv, const float b[4], const char *l, int fill, int held) {   // a rounded button with its word, as large as fits
+    ui_theme_init();
     static const uint8_t face[4] = {255, 255, 255, 30}, rim[4] = {255, 255, 255, 90};
-    float rad = b[3] * 0.28f; cv_rrect(cv, b[0], b[1], b[0] + b[2], b[1] + b[3], rad, held ? C_WHITE : rim);
-    cv_rrect(cv, b[0] + 2, b[1] + 2, b[0] + b[2] - 2, b[1] + b[3] - 2, rad - 2, held ? C_ACCENT : fill ? C_ACCENT : face);
+    float rad = b[3] * 0.28f; cv_rrect(cv, b[0], b[1], b[0] + b[2], b[1] + b[3], rad, held ? C_WHITE : g_ui_lumiose ? C_LINE : rim);
+    cv_rrect(cv, b[0] + 2, b[1] + 2, b[0] + b[2] - 2, b[1] + b[3] - 2, rad - 2, held ? C_ACCENT : fill ? C_ACCENT : g_ui_lumiose ? C_OFF : face);
     int s = (int)fmaxf(1, roundf(b[3] * 0.40f / PF_CAP)); while (s > 1 && cv_text_w(l, s) > b[2] * 0.82f) s--;
-    cv_text(cv, b[0] + (b[2] - cv_text_w(l, s)) / 2, b[1] + b[3] / 2, l, s, C_WHITE);
+    cv_text(cv, b[0] + (b[2] - cv_text_w(l, s)) / 2, b[1] + b[3] / 2, l, s, (held || fill) ? C_ON_ACCENT : C_WHITE);
 }
 // The pause menu (overlay_layout.h: the rows, the tabs, the slider's track), in the raster's panel rectangle. Its letters are as large as a row allows (0.30 of
 // its height, about 2.7 mm on a 6.7" phone and 3.6 mm on the 8.8" tablet) and smaller only when the widest row would not fit beside its control
@@ -498,6 +519,8 @@ static const char *ovm_label(int it) {
     case OVM_EXTERNAL_SIZE: return TR("External resolution", "外屏分辨率");
     case OVM_MENU_BTN: return TR("Menu button", "菜单键");
     case OVM_AUDIO: return TR("Audio output", "音频输出");
+    case OVM_DRIVER: return TR("GPU driver", "显卡驱动");
+    case OVM_SHADERS: return TR("Shader cache", "着色器缓存");
     case OVM_ZONE: return TR("Stick area", "摇杆区域");
     case OVM_DISPLAY: return TR("Display", "画面");
     case OVM_RATE: return TR("Frame rate", "帧率");
@@ -528,7 +551,9 @@ static const char *ovm_button(int it) {
     case OVM_EXPORT: return TR("Export", "导出");
     case OVM_IMPORT: return TR("Import", "导入");
     case OVM_EXTERNAL_SIZE:
-    case OVM_AUDIO: return TR("Select", "选择");
+    case OVM_AUDIO:
+    case OVM_DRIVER: return TR("Select", "选择");
+    case OVM_SHADERS: return dm_shader_prep_status();
     default: return NULL;
     }
 }
@@ -552,6 +577,7 @@ static int ovm_info(int it) { return it == OVM_LAN_IP; }   // a row that only sh
 static int ovm_lan_text_row(int it) { return it > OVM_LAN_ON && it <= OVM_LAN_P7; }   // the Multiplayer tab's rows but its switch: their widths depend on the network
 static int ovm_bit(int it) { return it == OVM_OVERLAY ? 0 : it == OVM_RUMBLE ? 1 : it == OVM_SR ? 23 : 3; }   // the switch's bit in dm_menu_state (overlay_layout.h)
 static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
+    ui_theme_init();
     float p[4] = {0, 0, (float)cv->w, (float)cv->h}, r[4]; ov_menu_rowrect(p, 0, r);
     float rh = r[3], rw = r[2], gap = rh * 0.35f, sh = rh * 0.40f, sw = sh * 1.85f;
     int tab = (st >> 8 & 1) | (st >> 19 & 1) << 1 | (st >> 26 & 1) << 2, sel = ov_menu_state_hi(st), op = OV_OPACITY_MIN + 5 * (st >> 9 & 15), fo = dm_fps_opts();   // (bits 9..12: the opacity step, or the sharpness step on the Game tab)
@@ -573,6 +599,10 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
         if (need <= rw) break;
     }
     cv_rrect(cv, 0, 0, p[2], p[3], rh * 0.18f, C_BG);
+    if (g_ui_lumiose) {
+        cv_rrect(cv, 0, 0, p[2], 3, 1, C_ACCENT);
+        cv_rrect(cv, 0, p[3] - 3, p[2], p[3], 1, C_GOLD);
+    }
     float first[4], last[4]; ov_menu_rowrect(p, 1, first); ov_menu_rowrect(p, OVM_VIEW_ROWS - 1, last);
     uint32_t top = (uint32_t)ceilf(first[1]), bottom = (uint32_t)floorf(last[1]);
     ov_canvas body = *cv; body.y0 += top; body.h = bottom > top ? bottom - top : 0;
@@ -591,7 +621,7 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
             int ts = is;
             for (int k = 0; k < nt; k++)
                 while (ts > 1 && cv_text_w(OVM_TAB_NAMES[k], ts) > tw - sh) ts--;
-            for (int k = 0; k < nt; k++) cv_text(target, r[0] + k * tw + (tw - cv_text_w(OVM_TAB_NAMES[k], ts)) / 2, cy, OVM_TAB_NAMES[k], ts, k == tab ? C_WHITE : C_DIM);
+            for (int k = 0; k < nt; k++) cv_text(target, r[0] + k * tw + (tw - cv_text_w(OVM_TAB_NAMES[k], ts)) / 2, cy, OVM_TAB_NAMES[k], ts, k == tab ? C_ON_ACCENT : C_DIM);
             cv_rrect(target, r[0], r[1] + rh - 1, r[0] + rw, r[1] + rh, 0.5f, C_LINE);
             continue;
         }
@@ -665,7 +695,7 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
             float hh = rh * 0.46f, segw = ovm_seg_w(it, is) + sh, x0 = x1 - n * segw;
             cv_rrect(target, x0, cy - hh / 2, x1, cy + hh / 2, hh / 2, C_OFF);
             cv_rrect(target, x0 + cur * segw, cy - hh / 2, x0 + (cur + 1) * segw, cy + hh / 2, hh / 2, C_ACCENT);
-            for (int k = 0; k < n; k++) cv_text(target, x0 + k * segw + (segw - cv_text_w(ovm_seg(it, k), is)) / 2, cy, ovm_seg(it, k), is, k == cur ? C_WHITE : C_DIM);
+            for (int k = 0; k < n; k++) cv_text(target, x0 + k * segw + (segw - cv_text_w(ovm_seg(it, k), is)) / 2, cy, ovm_seg(it, k), is, k == cur ? C_ON_ACCENT : C_DIM);
         } else {   // a switch
             int on = it == OVM_TOUCH ? dm_touch_passthrough() : it == OVM_LAN_ON ? dm_menu_lan_available() >> 1 & 1 : it == OVM_LAN_PS ? dm_menu_lan_available() >> 12 & 1 : it >= OVM_ROW_FPS && it <= OVM_ROW_GRAPH ? fpso_rows(fo) >> (it - OVM_ROW_FPS) & 1 : st >> ovm_bit(it) & 1; float sx0 = x1 - sw;
             cv_rrect(target, sx0, cy - sh / 2, x1, cy + sh / 2, sh / 2, on ? C_ACCENT : C_OFF);
@@ -739,6 +769,10 @@ static void ov_save_panel(const ov_canvas *cv, int st) {
     for (int row = 0; row < OVM_VIEW_ROWS; row++) { const ov_srow *q = &rows[row]; int *s = &size[q->style];
         while (*s > 1 && cv_text_w(q->left, *s) + (q->right[0] ? gap + cv_text_w(q->right, *s) : 0) > room) --*s; }
     cv_rrect(cv, 0, 0, p[2], p[3], rh * 0.18f, C_BG);
+    if (g_ui_lumiose) {
+        cv_rrect(cv, 0, 0, p[2], 3, 1, C_ACCENT);
+        cv_rrect(cv, 0, p[3] - 3, p[2], p[3], 1, C_GOLD);
+    }
     for (int row = 0; row < OVM_VIEW_ROWS; row++) {
         const ov_srow *q = &rows[row]; ov_menu_rowrect(p, row, r); float cy = r[1] + rh / 2, x0 = r[0] + rh * 0.15f, x1 = r[0] + rw - rh * 0.15f;
         if (q->style == OVS_EMPTY) continue;
@@ -1637,6 +1671,175 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
         if ((c.currentTransform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR)) != (VkSurfaceTransformFlagsKHR)g_pre) swap_destroy();
     }
 }
+// ---- Full-screen native Vulkan progress screen (shader warm-up / loading), zero Java views ----
+static pthread_mutex_t g_present_mu = PTHREAD_MUTEX_INITIALIZER;   // the swapchain against the window going away (vk_window_lost, on the main thread)
+static struct { VkImage img; VkDeviceMemory mem; VkImageView view; VkDescriptorPool pool; VkDescriptorSet set; VkBuffer up; VkDeviceMemory upm; uint8_t *px, *map; uint32_t w, h; int allocated; } g_prog;
+void vk_progress_done(void) {
+    if (!g_prog.allocated && !g_prog.pool) return;
+    vkDeviceWaitIdle(V.dev);
+    if (g_prog.pool) vkDestroyDescriptorPool(V.dev, g_prog.pool, NULL);
+    if (g_prog.view) vkDestroyImageView(V.dev, g_prog.view, NULL);
+    if (g_prog.img) vkDestroyImage(V.dev, g_prog.img, NULL);
+    if (g_prog.mem) vkFreeMemory(V.dev, g_prog.mem, NULL);
+    if (g_prog.up) vkDestroyBuffer(V.dev, g_prog.up, NULL);
+    if (g_prog.upm) vkFreeMemory(V.dev, g_prog.upm, NULL);
+    if (g_prog.px && g_prog.px != g_prog.map) free(g_prog.px);
+    memset(&g_prog, 0, sizeof g_prog);
+}
+static int prog_alloc(uint32_t w, uint32_t h) {
+    if (!w || !h) return 0;
+    if (g_prog.allocated && g_prog.w == w && g_prog.h == h) return 1;
+    vk_progress_done();
+    VkImageCreateInfo ic = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, {w, h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT,
+        VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED};
+    if (vkCreateImage(V.dev, &ic, NULL, &g_prog.img)) return 0;
+    VkMemoryRequirements rq; vkGetImageMemoryRequirements(V.dev, g_prog.img, &rq);
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, rq.size, vk_mem_type(rq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)};
+    if (vkAllocateMemory(V.dev, &ai, NULL, &g_prog.mem) || vkBindImageMemory(V.dev, g_prog.img, g_prog.mem, 0)) { vkDestroyImage(V.dev, g_prog.img, NULL); if (g_prog.mem) vkFreeMemory(V.dev, g_prog.mem, NULL); memset(&g_prog, 0, sizeof g_prog); return 0; }
+    VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, g_prog.img, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, {0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    if (vkCreateImageView(V.dev, &vi, NULL, &g_prog.view)) { vk_progress_done(); return 0; }
+    VkDeviceSize n = (VkDeviceSize)w * h * 4;
+    VkBufferCreateInfo bc = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, n, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_SHARING_MODE_EXCLUSIVE};
+    if (vkCreateBuffer(V.dev, &bc, NULL, &g_prog.up)) { vk_progress_done(); return 0; }
+    VkMemoryRequirements bq; vkGetBufferMemoryRequirements(V.dev, g_prog.up, &bq);
+    VkMemoryAllocateInfo bi = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, bq.size, vk_mem_type(bq.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)};
+    if (vkAllocateMemory(V.dev, &bi, NULL, &g_prog.upm) || vkBindBufferMemory(V.dev, g_prog.up, g_prog.upm, 0)) { vk_progress_done(); return 0; }
+    void *mp = NULL; if (vkMapMemory(V.dev, g_prog.upm, 0, VK_WHOLE_SIZE, 0, &mp)) { vk_progress_done(); return 0; }
+    g_prog.map = mp; g_prog.px = malloc((size_t)n); if (!g_prog.px) g_prog.px = g_prog.map;
+    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+    VkDescriptorPoolCreateInfo pi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, 0, 1, 1, &ps};
+    if (vkCreateDescriptorPool(V.dev, &pi, NULL, &g_prog.pool)) { vk_progress_done(); return 0; }
+    VkDescriptorSetAllocateInfo da = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, g_prog.pool, 1, &g_ov.dsl};
+    if (vkAllocateDescriptorSets(V.dev, &da, &g_prog.set)) { vk_progress_done(); return 0; }
+    VkDescriptorImageInfo ii = {g_ov.samp, g_prog.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g_prog.set, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ii};
+    vkUpdateDescriptorSets(V.dev, 1, &wr, 0, NULL);
+    g_prog.w = w; g_prog.h = h; g_prog.allocated = 1;
+    return 1;
+}
+int vk_progress_present(const char *title, const char *subtitle, const char *detail, float frac, const char *btn_label, float btn_rect_norm[4]) {
+    pthread_mutex_lock(&g_present_mu);
+    if (!swap_make()) { pthread_mutex_unlock(&g_present_mu); return 0; }
+    uint32_t k = g_pi++ % 8;
+    if (vkWaitForFences(V.dev, 1, &g_pfence[k], 1, 50000000ull) == VK_TIMEOUT) { pthread_mutex_unlock(&g_present_mu); return 0; }
+    uint32_t idx = 0; VkResult r = vkAcquireNextImageKHR(V.dev, g_swap, 50000000ull, g_acq[k], VK_NULL_HANDLE, &idx);
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) { swap_destroy(); if (!swap_make()) { pthread_mutex_unlock(&g_present_mu); return 0; } r = vkAcquireNextImageKHR(V.dev, g_swap, 50000000ull, g_acq[k], VK_NULL_HANDLE, &idx); }
+    if (r < 0) { pthread_mutex_unlock(&g_present_mu); return 0; }
+    vkResetFences(V.dev, 1, &g_pfence[k]);
+    int turned = g_pre != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    VkImage tgt = turned ? g_rot.img : g_simg[idx]; VkImageView tview = turned ? g_rot.view : g_sview[idx];
+    VkCommandBuffer cb = g_pcb[k];
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    vkBeginCommandBuffer(cb, &bi);
+    ui_theme_init();
+    uint8_t bg[4] = {9, 17, 27, 255}, card[4] = {12, 24, 36, 255}, bar_bg[4] = {20, 40, 52, 255};
+    if (!g_ui_lumiose) { uint8_t d1[4] = {14, 14, 20, 255}, d2[4] = {24, 24, 34, 255}, d3[4] = {50, 50, 62, 255}; memcpy(bg, d1, 4); memcpy(card, d2, 4); memcpy(bar_bg, d3, 4); }
+    int have_card = overlay_ready(cb, k, -1) && prog_alloc(g_sext.width / 2, g_sext.height / 2);
+    if (have_card) {
+        uint32_t W = g_prog.w, H = g_prog.h;
+        float fw = (float)W, fh = (float)H;
+        for (uint32_t i = 0; i < W * H; i++) memcpy(g_prog.px + i * 4, bg, 4);
+        ov_canvas cv = {g_prog.px, W, 0, 0, W, H};
+        float cw = fminf(fw * 0.78f, fh * 1.35f), ch = fh * 0.56f;
+        float cx0 = (fw - cw) * 0.5f, cy0 = (fh - ch) * 0.5f;
+        cv_rrect(&cv, cx0 - 2, cy0 - 2, cx0 + cw + 2, cy0 + ch + 2, fh * 0.032f, C_LINE);
+        cv_rrect(&cv, cx0, cy0, cx0 + cw, cy0 + ch, fh * 0.03f, card);
+        cv_rrect(&cv, cx0 + cw * 0.08f, cy0, cx0 + cw * 0.92f, cy0 + 3, 1.5f, C_ACCENT);
+        cv_rrect(&cv, cx0 + cw * 0.25f, cy0 + ch - 3, cx0 + cw * 0.75f, cy0 + ch, 1.5f, C_GOLD);
+        int ts = (int)fmaxf(2, roundf(fh * 0.068f / PF_CAP));
+        int ss = (int)fmaxf(1, roundf(fh * 0.042f / PF_CAP));
+        int ds = (int)fmaxf(1, roundf(fh * 0.038f / PF_CAP));
+        if (title && *title) {
+            while (ts > 1 && cv_text_w(title, ts) > cw * 0.88f) ts--;
+            cv_text(&cv, cx0 + (cw - cv_text_w(title, ts)) * 0.5f, cy0 + ch * 0.20f, title, ts, C_WHITE);
+        }
+        if (subtitle && *subtitle) {
+            while (ss > 1 && cv_text_w(subtitle, ss) > cw * 0.88f) ss--;
+            cv_text(&cv, cx0 + (cw - cv_text_w(subtitle, ss)) * 0.5f, cy0 + ch * 0.34f, subtitle, ss, C_GOLD);
+        }
+        if (frac < 0.0f) frac = 0.0f; if (frac > 1.0f) frac = 1.0f;
+        float bx0 = cx0 + cw * 0.08f, bw = cw * 0.84f, bh = fmaxf(10.0f, ch * 0.095f), by0 = cy0 + ch * 0.48f;
+        cv_rrect(&cv, bx0, by0, bx0 + bw, by0 + bh, bh * 0.5f, bar_bg);
+        if (frac > 0.005f) {
+            float fillw = fmaxf(bh, bw * frac);
+            cv_rrect(&cv, bx0, by0, bx0 + fillw, by0 + bh, bh * 0.5f, C_ACCENT);
+            cv_rrect(&cv, bx0 + 2, by0 + 2, bx0 + fillw - 2, by0 + fmaxf(3.0f, bh * 0.32f), bh * 0.25f, C_GOLD);
+        }
+        if (detail && *detail) {
+            while (ds > 1 && cv_text_w(detail, ds) > cw * 0.88f) ds--;
+            cv_text(&cv, cx0 + (cw - cv_text_w(detail, ds)) * 0.5f, by0 + bh + ch * 0.11f, detail, ds, C_DIM);
+        }
+        if (btn_label && *btn_label) {
+            float btn_w = fminf(cw * 0.54f, fmaxf(cw * 0.34f, cv_text_w(btn_label, ss) + fh * 0.10f));
+            float btn_h = fmaxf(28.0f, ch * 0.17f);
+            float br[4] = {cx0 + (cw - btn_w) * 0.5f, cy0 + ch * 0.76f, btn_w, btn_h};
+            cv_button(&cv, br, btn_label, 1, 0);
+            if (btn_rect_norm) {
+                btn_rect_norm[0] = br[0] / fw;
+                btn_rect_norm[1] = br[1] / fh;
+                btn_rect_norm[2] = (br[0] + br[2]) / fw;
+                btn_rect_norm[3] = (br[1] + br[3]) / fh;
+            }
+        }
+        if (g_prog.px != g_prog.map) memcpy(g_prog.map, g_prog.px, (size_t)W * H * 4);
+        VkImageMemoryBarrier ib = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, g_prog.img, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &ib);
+        VkBufferImageCopy cp = {0, W, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {W, H, 1}};
+        vkCmdCopyBufferToImage(cb, g_prog.up, g_prog.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+        ib.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; ib.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        ib.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; ib.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &ib);
+    }
+    barrier(cb, tgt, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    VkClearValue cv_clear = {{{bg[0] / 255.0f, bg[1] / 255.0f, bg[2] / 255.0f, 1.0f}}};
+    VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, NULL, tview, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE, cv_clear};
+    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, {{0, 0}, g_sext}, 1, 0, 1, &ca, NULL, NULL};
+    VkFramebuffer ofb = V.has_dynrender || !have_card ? VK_NULL_HANDLE : ov_fb(idx);
+    if (V.has_dynrender) vkCmdBeginRendering(cb, &ri);
+    else if (have_card) { VkRenderPassBeginInfo rbi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, g_ov.rp, ofb, {{0, 0}, g_sext}, 0, NULL};
+           vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE); }
+    if (have_card) {
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_ov.pipe);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_ov.layout, 0, 1, &g_prog.set, 0, NULL);
+        VkViewport vp = {0, 0, (float)g_sext.width, (float)g_sext.height, 0, 1}; VkRect2D sc = {{0, 0}, g_sext};
+        vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &sc);
+        ov_quad q = {{-1.0f, -1.0f, 1.0f, 1.0f}, {0.0f, 0.0f, 1.0f, 1.0f}, 1.0f};
+        ov_draw(cb, &q);
+    }
+    if (V.has_dynrender) vkCmdEndRendering(cb); else if (have_card) vkCmdEndRenderPass(cb);
+    if (turned) {
+        barrier(cb, g_rot.img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        barrier(cb, g_simg[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        VkRenderingAttachmentInfo ra = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, NULL, g_sview[idx], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_STORE};
+        VkRenderingInfo rri = {VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, {{0, 0}, g_next}, 1, 0, 1, &ra, NULL, NULL};
+        vkCmdBeginRendering(cb, &rri);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_rot.pipe);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_rot.layout, 0, 1, &g_rot.set, 0, NULL);
+        VkViewport rvp = {0, 0, (float)g_next.width, (float)g_next.height, 0, 1}; VkRect2D rsc = {{0, 0}, g_next};
+        vkCmdSetViewport(cb, 0, 1, &rvp); vkCmdSetScissor(cb, 0, 1, &rsc);
+        static const float cw_r[6] = {0, 1, -1, 0, 0, 1}, ccw_r[6] = {0, -1, 1, 0, 1, 0};
+        vkCmdPushConstants(cb, g_rot.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof cw_r, g_pre == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ? cw_r : ccw_r);
+        vkCmdDraw(cb, 3, 1, 0, 0);
+        vkCmdEndRendering(cb);
+        barrier(cb, g_simg[idx], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    } else barrier(cb, g_simg[idx], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    vkEndCommandBuffer(cb);
+    VkPipelineStageFlags ws = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 1, &g_acq[k], &ws, 1, &cb, 1, &g_done_sem[k]};
+    extern pthread_mutex_t g_vk_queue_mu;
+    pthread_mutex_lock(&g_vk_queue_mu);
+    r = vkQueueSubmit(V.q, 1, &si, g_pfence[k]);
+    if (!r) {
+        VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &g_done_sem[k], 1, &g_swap, &idx, NULL};
+        vkQueuePresentKHR(V.q, &pi);
+    }
+    pthread_mutex_unlock(&g_vk_queue_mu);
+    pthread_mutex_unlock(&g_present_mu);
+    return !r && have_card;
+}
 // headless frame shots
 static int shot_wanted(uint64_t n) {
     static uint64_t until; const char *k = getenv("DM_VK_SHOTS");   // a DM_CTL "env DM_VK_SHOTS=N" line: each of the next N presents (a transition caught frame by frame)
@@ -1671,7 +1874,6 @@ static void shot(vkimg_t *im, const int crop[4], uint64_t n) {
     free(row); fclose(f);
     VKLOG("frame %llu written to %s (%ux%u)", (unsigned long long)n, path, w, h);
 }
-static pthread_mutex_t g_present_mu = PTHREAD_MUTEX_INITIALIZER;   // the swapchain against the window going away (vk_window_lost, on the main thread)
 void vk_window_lost(void) { pthread_mutex_lock(&g_present_mu); swap_destroy(); g_win = NULL; pthread_mutex_unlock(&g_present_mu); }
 // The present thread: mtl_present only queues the frame and returns (as on Apple), so the game thread never waits in vkAcquireNextImageKHR or on the
 // swapchain's fences (a FIFO swapchain blocks there until a vsync); the window texture is not drawn again before its blit, because NVN's acquire waits for

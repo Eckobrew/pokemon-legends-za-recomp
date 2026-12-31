@@ -132,7 +132,7 @@ def keys_check(path):
     return True, f'{path} ({len(names)} keys, {len(masters)} master keys)', ''
 
 
-def checks(cfg=None, keys=None):
+def checks(cfg=None, keys=None, need_keys=True):
     """Every requirement, as Check rows (the order the setup screen shows them)"""
     cfg = cfg if cfg is not None else config.load()
     out = []
@@ -158,7 +158,7 @@ def checks(cfg=None, keys=None):
                      fix='' if adb else 'Download missing tools, or install Android platform-tools'))
     k = keys or cfg.get('keys')
     kok, kdetail, kfix = keys_check(k)
-    out.append(Check('prod.keys', kok, kdetail, path=k or '', fix=kfix))
+    out.append(Check('prod.keys', kok, kdetail, required=need_keys, path=k or '', fix=kfix))
     where = Path(cfg.get('out') or Path.home())   # the output folder's drive, or the home folder's (a port's build folder goes beside the game files: the port checks that drive itself)
     where = next((p for p in (where, *where.parents) if p.exists()), Path.home())
     free = shutil.disk_usage(where).free / 2**30
@@ -167,9 +167,9 @@ def checks(cfg=None, keys=None):
     return out
 
 
-def require(cfg=None, keys=None, adb=False):
+def require(cfg=None, keys=None, adb=False, need_keys=True):
     """The checked tools for a port: {'ndk', 'dotnet', 'adb'}; ToolError naming every missing requirement"""
-    rows = checks(cfg, keys)
+    rows = checks(cfg, keys, need_keys=need_keys)
     bad = [r for r in rows if not r.ok and (r.required or (adb and r.name == 'adb'))]
     if bad: raise ToolError('missing requirements: ' + '; '.join(f'{r.name}: {r.detail}' + (f' ({r.fix})' if r.fix else '') for r in bad))
     by = {r.name: r for r in rows}

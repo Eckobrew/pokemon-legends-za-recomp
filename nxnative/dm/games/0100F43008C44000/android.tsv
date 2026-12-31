@@ -25,5 +25,8 @@ package	org.nx2a.plza
 orientation	landscape
 env	DM_FPS_HOLD=off
 env	DM_VK_CB_DRAWS=32
+env	DM_FPS_CHOICE=1
+env	DM_UI_THEME=lumiose
+env	DM_SHADER_PREP=1
 readme_image	docs/images/pokemon-legends-z-a.jpg
 readme_tag	v0.3.0

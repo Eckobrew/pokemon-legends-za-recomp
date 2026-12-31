@@ -58,6 +58,7 @@ const char *vk_driver_kind(void) {
     switch (g_vk_gpu.driver) {
     case VK_DRIVER_ID_QUALCOMM_PROPRIETARY: return "qualcomm";
     case VK_DRIVER_ID_MESA_TURNIP: return "turnip";
+    case VK_DRIVER_ID_MESA_RADV: return "radv";
     case VK_DRIVER_ID_ARM_PROPRIETARY: return "mali";
     case VK_DRIVER_ID_MESA_PANVK: return "panvk";
     case VK_DRIVER_ID_SAMSUNG_PROPRIETARY: return "xclipse";
@@ -84,6 +85,7 @@ void vk_quirks_init(VkPhysicalDevice pd, const VkPhysicalDeviceProperties *p) {
     }
     // a Turnip that does not give its driverID: by its driverName, else a device name "Turnip ..." (Mesa 26.2's names the GPU "Adreno (TM) 830" with Qualcomm's vendor id)
     if (!g->driver && (!strncmp(g->name, "turnip", 6) || !strncmp(p->deviceName, "Turnip", 6))) g->driver = VK_DRIVER_ID_MESA_TURNIP;
+    if (!g->driver && (!strncasecmp(g->name, "radv", 4) || strstr(g->info, "RADV") || strstr(g->info, "radv"))) g->driver = VK_DRIVER_ID_MESA_RADV;
     char list[512]; size_t n = 0; list[0] = 0;
     for (size_t i = 0; i < sizeof ROWS / sizeof *ROWS; i++) {
         int on = ROWS[i].match(g); const char *e = getenv(ROWS[i].setting), *how = "";

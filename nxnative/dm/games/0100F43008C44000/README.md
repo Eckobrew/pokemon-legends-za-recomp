@@ -17,6 +17,9 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 |---|---|
 | `DM_FPS_HOLD=off` | "off" = no frame hold; any other value holds |
 | `DM_VK_CB_DRAWS=32` | split the frame into command buffers every N draws (128), only before passes with a new depth image; `0` = never |
+| `DM_FPS_CHOICE=1` | 1 = the pause menu's Game tab has a Frame rate row, 30 or 60 fps, which sets DM_FPS_TARGET while the game runs (settings.txt fps_target=) |
+| `DM_UI_THEME=lumiose` | overlay UI palette name: unset keeps the default nx2android palette; "lumiose" selects deep night navy, emerald cyan and gold accents |
+| `DM_SHADER_PREP=1` | 1 = skippable and resumable first-run shader and compute pipeline warm-up before starting the game (shader_prep_android.c) |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->

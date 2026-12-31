@@ -26,6 +26,8 @@ int dm_ui_zh(void) { return ui_zh; }
 static int extra_available;
 int dm_menu_external_size_available(void) { return extra_available; }
 int dm_menu_audio_available(void) { return audio_available; }
+int dm_menu_driver_available(void) { return 0; }
+int dm_menu_shaders_available(void) { return 0; }
 int dm_menu_mode_available(void) { return mode_available; }
 int dm_menu_rate_available(void) { return rate_available; }
 int dm_menu_btn_available(void) { return menu_btn_available; }

@@ -273,11 +273,15 @@ static int build_begin(void) {   // the slot, or -1 when all are taken (nothing 
 // left out with a [RED] line. A line counts only for the driver version that wrote it, so a driver update tries again. DM_VK_COMPUTE_CRASH_SKIP=0 reads none
 enum { NCSKIP = 64 };
 static char g_cskip_path[1024]; static uint64_t g_cskip[NCSKIP]; static int g_ncskip;
-static void cskip_load(void) {   // once, before compute_warm starts
-    const char *root = getenv("DM_ROOT"), *e = getenv("DM_VK_COMPUTE_CRASH_SKIP"); if (!root) return;
+static int g_cskip_loaded; static pthread_mutex_t g_cskip_mu = PTHREAD_MUTEX_INITIALIZER;
+static void cskip_load(void) {   // once, before compute_warm or shader prep starts
+    pthread_mutex_lock(&g_cskip_mu);
+    if (g_cskip_loaded) { pthread_mutex_unlock(&g_cskip_mu); return; }
+    g_cskip_loaded = 1;
+    const char *root = getenv("DM_ROOT"), *e = getenv("DM_VK_COMPUTE_CRASH_SKIP"); if (!root) { pthread_mutex_unlock(&g_cskip_mu); return; }
     snprintf(g_cskip_path, sizeof g_cskip_path, "%s/vk_compute_crashed.txt", root);
-    if (e && !atoi(e)) return;
-    FILE *f = fopen(g_cskip_path, "r"); if (!f) return;
+    if (e && !atoi(e)) { pthread_mutex_unlock(&g_cskip_mu); return; }
+    FILE *f = fopen(g_cskip_path, "r"); if (!f) { pthread_mutex_unlock(&g_cskip_mu); return; }
     unsigned drv; unsigned long long key;
     while (fscanf(f, "%x %llx", &drv, &key) == 2) {
         int have = drv != V.props.driverVersion; for (int i = 0; i < g_ncskip; i++) have |= g_cskip[i] == key;
@@ -285,6 +289,7 @@ static void cskip_load(void) {   // once, before compute_warm starts
     }
     fclose(f);
     for (int i = 0; i < g_ncskip; i++) VKLOG("[RED] compute shader %016llx: its pipeline compile crashed this driver (version 0x%x) in an earlier run: not made ahead, and its dispatches are left out (%s)", (unsigned long long)g_cskip[i], V.props.driverVersion, g_cskip_path);
+    pthread_mutex_unlock(&g_cskip_mu);
 }
 static int cskip_has(uint64_t key) { for (int i = 0; i < g_ncskip; i++) if (g_cskip[i] == key) return 1; return 0; }
 static void build_end(int i) { if (i >= 0) { g_build[i].phase = 0; atomic_store(&g_build[i].tid, 0); } }

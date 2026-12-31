@@ -1034,3 +1034,20 @@ VkPipelineLayout vk_pipeline_layout(VkDescriptorSetLayout sets[5], int nsets) {
     pthread_mutex_unlock(&mu);
     return pl;
 }
+uint32_t vk_shader_count(void) { bundle_auto(); return g_bundle ? g_nent : 0; }
+int vk_shader_entry_info(uint32_t idx, uint64_t *key, uint32_t *stage) {
+    bundle_auto();
+    if (!g_bundle || idx >= g_nent) return 0;
+    if (key) memcpy(key, &g_ent[idx].key, 8);
+    if (stage) memcpy(stage, &g_ent[idx].stage, 4);
+    return 1;
+}
+void vk_shaders_bundle_hash(uint8_t out_sha256[32]) {
+    bundle_auto();
+    CC_SHA256_CTX hc; CC_SHA256_Init(&hc);
+    if (g_bundle && g_nent) {
+        CC_SHA256_Update(&hc, g_bundle, 12);
+        CC_SHA256_Update(&hc, g_ent, (CC_LONG)((size_t)g_nent * sizeof(bent)));
+    }
+    CC_SHA256_Final(out_sha256, &hc);
+}

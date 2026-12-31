@@ -29,6 +29,7 @@ def _parser():
     po.add_argument('--package', default='', help="the app's package instead of the profile's (a test install beside another build of the game)")
     po.add_argument('--native-keyboard', action='store_true', help='use the Android Unicode keyboard (requires JDK and Android SDK platform/build-tools)')
     po.add_argument('--external-display', action='store_true', help='build the external-screen gamepad activity (requires Android SDK platform and build-tools)')
+    po.add_argument('--obb', action='store_true', help='also pack the data pack into main.<versionCode>.<package>.obb for standalone APK+OBB deployment')
     po.add_argument('--fps60', action='store_true', help='60 fps: the profile\'s own frame-rate cap or patch, else the community\'s FPSLocker-Warehouse config of the game\'s build, fetched from GitHub')
     po.add_argument('--mod', dest='mods', action='append', default=[], metavar='PATH',
                     help='a mod of yours to build in, once per mod: a folder or .zip as emulators read them (exefs/<build ID>.ips or .pchtxt code patches, a romfs '
@@ -73,7 +74,8 @@ def _parser():
     _romfs_at(po, 'with --install: ')
     po.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
     po.add_argument('--progress', default='auto', choices=('auto', 'bar', 'lines', 'json', 'off'), help='json: one JSON event per line, for the GUI')
-    ins = sub.add_parser('install', help='install a port made earlier'); ins.add_argument('data', help='the data pack folder (<App>-data)'); ins.add_argument('--apk', help='the APK (default: <App>.apk beside the pack)')
+    ins = sub.add_parser('install', help='install a port made earlier'); ins.add_argument('data', help='the data pack folder (<App>-data) or a .obb archive'); ins.add_argument('--apk', help='the APK (default: <App>.apk beside the pack)')
+    ins.add_argument('--obb', default='', help='push this .obb archive to /sdcard/Android/obb/<package>/ instead of the loose data pack folder')
     ins.add_argument('--device', default=''); ins.add_argument('--replace-signer', action='store_true'); ins.add_argument('--progress', default='auto', choices=('auto', 'bar', 'lines', 'json', 'off'))
     _romfs_at(ins)
     dv = sub.add_parser('devices', help='the devices adb sees'); dv.add_argument('--json', action='store_true')
@@ -198,10 +200,14 @@ def cmd_install(a):
     from porter.upstream import BuildError, PROG
     def go():
         data = Path(a.data).resolve()
+        obb_file = Path(a.obb).resolve() if a.obb else (data if data.suffix.lower() == '.obb' else None)
         apk = Path(a.apk) if a.apk else data.with_name(data.name.removesuffix('-data') + '.apk')
         PROG.plan(1)
         cfg = config.load()
-        install.install(apk, data, toolchain.find_adb(cfg), a.device or cfg.get('device'), replace_signer=a.replace_signer, romfs_at=a.romfs_at, romfs_push=a.romfs_push)
+        if obb_file:
+            install.install_obb(apk, obb_file, toolchain.find_adb(cfg), a.device or cfg.get('device'), replace_signer=a.replace_signer)
+        else:
+            install.install(apk, data, toolchain.find_adb(cfg), a.device or cfg.get('device'), replace_signer=a.replace_signer, romfs_at=a.romfs_at, romfs_push=a.romfs_push)
     return _with_progress(a.progress, go)
 
 

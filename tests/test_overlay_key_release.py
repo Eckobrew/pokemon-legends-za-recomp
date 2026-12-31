@@ -34,7 +34,7 @@ class OverlayKeyRelease(unittest.TestCase):
 #include <pthread.h>
 enum { AINPUT_EVENT_TYPE_KEY = 1, AKEY_EVENT_ACTION_DOWN = 0,
        AKEY_EVENT_ACTION_UP = 1, AINPUT_SOURCE_GAMEPAD = 2,
-       AKEYCODE_BACK = 1, AKEYCODE_BUTTON_MODE, AKEYCODE_MENU, TEST_A };
+       AKEYCODE_BACK = 1, AKEYCODE_BUTTON_MODE, AKEYCODE_MENU, AKEYCODE_BUTTON_B, AKEYCODE_BUTTON_START, TEST_A };
 typedef struct { int source, type, key, action, device; } AInputEvent;
 #define AInputEvent_getSource(e) ((e)->source)
 #define AInputEvent_getType(e) ((e)->type)
@@ -60,6 +60,8 @@ static void menu_key(uint64_t bit) { (void)bit; }
 static uint64_t key_bit(int k) { return k == TEST_A ? 1 : 0; }
 static void dm_pad_players(int n) { assert(n == 1); }
 static void pad_publish(int p) { assert(p == 0); publications++; }
+static int dm_shader_prep_active(void) { return 0; }
+static void dm_shader_prep_skip(void) {}
 ''' + visible + mark + keys + r'''
     return 0;
 }

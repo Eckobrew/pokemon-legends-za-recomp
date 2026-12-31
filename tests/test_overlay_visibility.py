@@ -55,8 +55,14 @@ static _Atomic int g_set_rumble, g_set_fps, g_set_sr, g_set_labels, g_menu_tab, 
 static _Atomic int g_menu_exit_armed;   // front_android.c: Exit game armed (one press; the next press on it ends the game)
 static int layout, saves;
 int dm_menu_external_size_available(void) { return 0; }
+int dm_menu_driver_available(void) { return 0; }
+int dm_menu_shaders_available(void) { return 0; }
 int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
 int dm_menu_audio_available(void) { return 0; }   // (dm_menu_mode_available: front_android.c's own, in the copied part)
+static void dm_shader_prep_reset(void) {}
+static int dm_shader_prep_active(void) { return 0; }
+static void dm_shader_prep_skip(void) {}
+static void dm_shader_prep_touch(float nx, float ny) { (void)nx; (void)ny; }
 int dm_overlay_layout(void) { return layout; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
@@ -89,7 +95,7 @@ static int fps_opt_press(int item) { (void)item; return 0; }
 static void ed_open(void) {}
 static void sp_open(void) {}
 static void save_export(void) {}
-static void *g_audio_menu_method, *g_external_size_menu_method;
+static void *g_audio_menu_method, *g_external_size_menu_method, *g_driver_menu_method;
 static void menu_java(void *method, const char *name) { (void)method; (void)name; }
 static void menu_close(void) {}
 static int exits;
@@ -101,7 +107,7 @@ static int dm_pacing_target(const char **src) { const char *e = getenv("DM_FPS_T
 // Synthetic Android events. The production dispatch and touch handlers below consume them.
 enum { AINPUT_SOURCE_TOUCHSCREEN = 1, AINPUT_SOURCE_GAMEPAD = 2, AINPUT_SOURCE_JOYSTICK = 4, AINPUT_SOURCE_KEYBOARD = 8 };
 enum { AINPUT_EVENT_TYPE_KEY = 1, AINPUT_EVENT_TYPE_MOTION };
-enum { AKEYCODE_BACK = 1, AKEYCODE_BUTTON_MODE, AKEYCODE_MENU, TEST_PAD_KEY };
+enum { AKEYCODE_BACK = 1, AKEYCODE_BUTTON_MODE, AKEYCODE_MENU, AKEYCODE_BUTTON_B, AKEYCODE_BUTTON_START, TEST_PAD_KEY };
 enum { AKEY_EVENT_ACTION_DOWN, AKEY_EVENT_ACTION_UP };
 enum { AMOTION_EVENT_ACTION_DOWN, AMOTION_EVENT_ACTION_UP, AMOTION_EVENT_ACTION_CANCEL,
        AMOTION_EVENT_ACTION_POINTER_DOWN, AMOTION_EVENT_ACTION_POINTER_UP };

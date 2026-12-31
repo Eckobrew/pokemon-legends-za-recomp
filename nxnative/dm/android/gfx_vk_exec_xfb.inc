@@ -823,6 +823,16 @@ static void *compute_warm(void *arg) {
     VKLOG("compute pipelines made ahead: %d of %d compute shaders in %.0f ms", made, n, (tick() - t0) / 1e6);
     return NULL;
 }
+void vk_shader_prep_entry(uint64_t key, uint32_t stage) {
+    cskip_load();
+    if (stage == 5 && cskip_has(key)) return;
+    vkshader_t *sh = vk_shader(key, (int)stage);
+    if (!sh) return;
+    if (stage == 5) {
+        VkPipeline p = compute_build(sh, 0, 0);
+        if (p && p != (VkPipeline)1) vkDestroyPipeline(V.dev, p, NULL);   // ISA stays cached in V.pcache without pinning VRAM
+    }
+}
 static void compute_warm_start(void) {
     if (getenv("DM_VK_NOPREWARM")) return;
     pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED); pthread_create(&t, &a, compute_warm, NULL); pthread_attr_destroy(&a);

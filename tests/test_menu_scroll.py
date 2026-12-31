@@ -21,8 +21,8 @@ class MenuScroll(unittest.TestCase):
         if not cc:
             self.skipTest('a C compiler is required')
         source = (DM / 'android/gfx_vk_present.c').read_text(encoding='utf-8')
-        draw = csrc.between(source, 'typedef struct { uint8_t *px; uint32_t stride', 'static void ov_menu_icon(')
-        menu = csrc.between(source, 'static const uint8_t C_BG', "// The layout editor's toolbar")
+        draw = csrc.between(source, 'typedef struct { uint8_t *px; uint32_t stride', '// The pause menu (overlay_layout.h')
+        menu = csrc.between(source, '// The pause menu (overlay_layout.h', "// The layout editor's toolbar")
         code = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -39,6 +39,9 @@ float dm_overlay_scale(void) { return 1; }
 int dm_overlay_custom(int l,int c,float*x,float*y,float*s) {(void)l;(void)c;(void)x;(void)y;*s=1;return 0;}
 int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
+int dm_menu_driver_available(void) { return 0; }
+int dm_menu_shaders_available(void) { return 0; }
+const char *dm_shader_prep_status(void) { return "Ready"; }
 int dm_menu_mode_available(void) { return 1; }
 int dm_menu_rate_available(void) { return 0; }
 int dm_menu_btn_available(void) { return 1; }
@@ -51,6 +54,7 @@ int dm_overlay_display(void) { return 0; }   // (the Display row's segments)
 int dm_overlay_rate60(void) { return 0; }   // (the Frame rate row's segments)
 int dm_touch_passthrough(void) { return 0; }
 int dm_save_note(char *s,int n) { if(n)s[0]=0;return OVX_IDLE; }
+int dm_text_entry(char *t,int tc,char *x,int xc,int *sel,int *sh) { (void)t;(void)tc;(void)x;(void)xc;(void)sel;(void)sh;return 0; }
 ''' + draw + menu + r'''
 int main(int argc,char **argv) {
     (void)C_HOT;
@@ -123,6 +127,8 @@ int dm_overlay_layout(void) { return 0; }
 int dm_overlay_custom(int l, int c, float *x, float *y, float *s) { (void)l; (void)c; (void)x; (void)y; *s=1; return 0; }
 int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
+int dm_menu_driver_available(void) { return 0; }
+int dm_menu_shaders_available(void) { return 0; }
 int dm_menu_mode_available(void) { return 1; }
 int dm_menu_rate_available(void) { return 0; }
 static int menu_btn_available = 1;
