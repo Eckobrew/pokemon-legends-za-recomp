@@ -631,32 +631,28 @@ static void apply_dynamic_display(module_t *m) {
     double ar = (double)dw / (double)dh;
     if (ar < 1.25) ar = 1.25;
     if (ar > 3.6) ar = 3.6;
-    int hh_w = ((int)(720.0 * ar + 1.0)) & ~1, dk_w = ((int)(1080.0 * ar + 1.0)) & ~1;
-    // Pokémon Legends: Z-A 2.0.2 (main build ID b1f12fd919eae86ab8a978317677e64b)
-    if (!strcmp(m->build_id, "b1f12fd919eae86ab8a978317677e64b")) {
-        int hits = 0;
-        if (0x31a3478 + 8 <= m->size) {
-            int32_t *ip = (int32_t *)(m->base + 0x31a3478);
-            if (ip[0] == 1920 && ip[1] == 1080) { ip[0] = dk_w; hits++; }
+    // Per-build offsets and expected values come only from the compiled profile.
+#ifdef DM_GAME_DISPLAY
+    enum { WIDTH_I32, WIDTH_F32, INVERSE_F32, ASPECT_F32 };
+    static const struct { const char *build, *what; int kind; size_t offset; int original, height; } rows[] = { DM_GAME_DISPLAY };
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        if (strcmp(m->build_id, rows[i].build) || m->size < 4 || rows[i].offset > m->size - 4) continue;
+        void *p = m->base + rows[i].offset;
+        int width = ((int)(rows[i].height * ar + 1.0)) & ~1;
+        if (rows[i].kind == WIDTH_I32) {
+            int32_t value; memcpy(&value, p, 4);
+            if (value == rows[i].original) { value = width; memcpy(p, &value, 4); }
+        } else {
+            float value; memcpy(&value, p, 4);
+            float expected = rows[i].kind == INVERSE_F32 ? 1.0f / rows[i].original : (float)rows[i].original;
+            if ((rows[i].kind == ASPECT_F32 && value > 1.777f && value < 1.779f) || value == expected) {
+                value = rows[i].kind == ASPECT_F32 ? (float)ar : rows[i].kind == INVERSE_F32 ? 1.0f / width : (float)width;
+                memcpy(p, &value, 4);
+            }
         }
-        if (0x31a0ec0 + 16 <= m->size) {
-            float *fp = (float *)(m->base + 0x31a0ec0);
-            if (fp[0] == 1920.0f && fp[1] == 1080.0f) { fp[0] = (float)dk_w; fp[2] = 1.0f / (float)dk_w; hits++; }
-        }
-        if (0x3308150 + 8 <= m->size) {
-            float *fp = (float *)(m->base + 0x3308150);
-            if (fp[0] == 1920.0f && fp[1] == 1080.0f) { fp[0] = (float)dk_w; hits++; }
-        }
-        if (0x3308d00 + 8 <= m->size) {
-            float *fp = (float *)(m->base + 0x3308d00);
-            if (fp[0] == 1280.0f && fp[1] == 720.0f) { fp[0] = (float)hh_w; hits++; }
-        }
-        if (0x319fc7c + 4 <= m->size) {
-            float *fp = (float *)(m->base + 0x319fc7c);
-            if (*fp > 1.777f && *fp < 1.779f) { *fp = (float)ar; hits++; }
-        }
-        LOG("[res] PLZA dynamic display: handheld=%dx720 docked=%dx1080 (device %dx%d, ar=%.4f, patched=%d/5)", hh_w, dk_w, dw, dh, ar, hits);
     }
+#endif
+
 }
 #else
 static void apply_dynamic_display(module_t *m) { (void)m; }

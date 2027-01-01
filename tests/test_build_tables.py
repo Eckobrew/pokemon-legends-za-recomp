@@ -38,6 +38,15 @@ class BuildTables(unittest.TestCase):
                 (Path(t) / 'fps_locks.tsv').write_text(bad + '\n', encoding='utf-8')
                 with self.assertRaises(SystemExit, msg=bad): game.build_table(g, 'fps_locks.tsv')
 
+    def test_display_rows_generate_checked_profile_data(self):
+        with tempfile.TemporaryDirectory() as t:
+            g = mock.Mock(); g.dir = Path(t); f = Path(t) / 'display.tsv'
+            row = 'a' * 32 + '\twidth\tWIDTH_F32\t0x10\t1920\t1080'
+            f.write_text(row + '\n', encoding='utf-8')
+            self.assertIn('WIDTH_F32, 0x10, 0x780, 0x438 }', game.build_table_defines(g, lambda s: f'"{s}"')[0])
+            f.write_text(row.replace('WIDTH_F32', 'UNKNOWN') + '\n', encoding='utf-8')
+            with self.assertRaises(SystemExit): game.build_table(g, 'display.tsv')
+
     def test_optional_instance_column(self):   # hle_fpslock.c inst: one more pointer, a singleton's instance
         row = 'a' * 32 + '\tw\t0x10\t0x28\tFPS_I32\t1\t0xb8'
         with tempfile.TemporaryDirectory() as t:

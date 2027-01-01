@@ -20,7 +20,7 @@ class TextureFormatAliases(unittest.TestCase):
     def test_packaged_metadata_initialization_and_reinitialization(self):
         src=(W/'nxnative/dm/gfx/nvn/hle_nvn.c').read_text(encoding='utf-8')
         start=src.index('NVN(nvnTextureInitialize,')
-        init=src[start:src.index('NVN(nvnTextureFinalize,',start)]
+        init=src[src.index('#ifdef __ANDROID__', src.index('static void log_layout(')):src.index('NVN(nvnTextureBuilderGetStorageSize,')]+src[start:src.index('NVN(nvnTextureFinalize,',start)]
         code=r'''#include "nvn_obj.h"
 #include <assert.h>
 #include <stdio.h>

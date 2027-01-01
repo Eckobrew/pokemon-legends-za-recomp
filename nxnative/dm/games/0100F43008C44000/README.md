@@ -19,6 +19,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | `DM_FPS_HOLD=off` | "off" = no frame hold; any other value holds |
 | `DM_VK_CB_DRAWS=32` | split the frame into command buffers every N draws (128), only before passes with a new depth image; `0` = never |
 | `DM_FPS_CHOICE=1` | 1 = the pause menu's Game tab has a Frame rate row, 30 or 60 fps, which sets DM_FPS_TARGET while the game runs (settings.txt fps_target=) |
+| `DM_MATCH_DISPLAY=1` | 1 = dynamically patch supported games' resolution table at launch to match the device's display aspect ratio (0 = keep original 16:9 targets) |
 | `DM_UI_THEME=lumiose` | overlay UI palette name: unset keeps the default nx2android palette; "lumiose" selects pale panels, indigo controls, lime and cyan accents |
 | `DM_SHADER_PREP=1` | 1 = skippable and resumable first-run shader and compute pipeline warm-up before starting the game (shader_prep_android.c) |
 

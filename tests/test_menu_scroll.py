@@ -52,6 +52,7 @@ int dm_menu_exit_armed(void) { return 0; }   // gfx_vk_present.c's bottom row as
 int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
 int dm_menu_lan_text(int i, char *o, int c) { (void)i; if (c > 0) o[0] = 0; return 0; }
 int dm_overlay_stick_zone(void) { return 0; }   // (the Stick area row's segments)
+int dm_overlay_match_display(void) { return 0; }
 int dm_overlay_display(void) { return 0; }   // (the Display row's segments)
 int dm_overlay_rate60(void) { return 0; }   // (the Frame rate row's segments)
 int dm_touch_passthrough(void) { return 0; }
@@ -172,7 +173,7 @@ int main(void) {
         float W=screens[n][0], H=screens[n][1], p[4], r[4]; ov_menu_rect(W,H,p);
         assert(p[0]>=0 && p[1]>=0 && p[2]<=W && p[3]<=H);
         atomic_store(&g_menu_tab,1); atomic_store(&g_menu_scroll,0); g_menu_ptr=-1; actions=0;
-        assert(ov_menu_body_count(0)==4 && ov_menu_scroll_limit(0)==0);   // Graphics: Mode, Display, SR, Sharpness when optional rows are off
+        assert(ov_menu_body_count(0)==5 && ov_menu_scroll_limit(0)==0);   // Graphics: Mode, Display, Match display, SR, Sharpness when optional rows are off
         menu_btn_available=1;
         assert(ov_menu_body_count(1)==8 && ov_menu_scroll_limit(1)==3);   // Controls: 8 items without Audio output
         menu_btn_available=0;
@@ -238,13 +239,13 @@ int main(void) {
         menu_tab(0); assert(atomic_load(&g_menu_scroll)==0);
         atomic_store(&g_menu_hi,4); menu_key(DM_BTN_RIGHT); assert(atomic_load(&g_set_display)==OV_FILL);   // Display row on Graphics tab
         menu_key(DM_BTN_LEFT); assert(atomic_load(&g_set_display)==OV_FIT);
-        ov_menu_rowrect(p,4,r); float track[3]; ov_menu_track(p,4,track);
+        ov_menu_rowrect(p,5,r); float track[3]; ov_menu_track(p,5,track);
         x=track[0]; y=track[1];
         touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H);
         touch(AMOTION_EVENT_ACTION_MOVE,x+.74f*track[2],y-rh,W,H);
         touch(AMOTION_EVENT_ACTION_UP,x+.74f*track[2],y-rh,W,H);
         assert(atomic_load(&g_set_sharp)==75 && atomic_load(&g_menu_scroll)==0);
-        atomic_store(&g_menu_hi,6); menu_key(DM_BTN_LEFT); assert(atomic_load(&g_set_sharp)==50);
+        atomic_store(&g_menu_hi,7); menu_key(DM_BTN_LEFT); assert(atomic_load(&g_set_sharp)==50);
         assert(ov_menu_scroll_slot(1,0,0)==0 && ov_menu_scroll_slot(1,1,0)==0);
         assert(ov_menu_scroll_slot(1,0,OVM_ROWS-1)==OVM_VIEW_ROWS-1);
         assert(ov_menu_scroll_slot(1,1,OVM_ROWS-1)==OVM_VIEW_ROWS-1);

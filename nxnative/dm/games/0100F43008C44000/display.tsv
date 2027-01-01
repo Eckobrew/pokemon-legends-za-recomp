@@ -1,0 +1,7 @@
+# build	what	kind	offset	original	height
+b1f12fd919eae86ab8a978317677e64b	docked integer	WIDTH_I32	0x31a3478	1920	1080
+b1f12fd919eae86ab8a978317677e64b	docked float	WIDTH_F32	0x31a0ec0	1920	1080
+b1f12fd919eae86ab8a978317677e64b	docked inverse	INVERSE_F32	0x31a0ec8	1920	1080
+b1f12fd919eae86ab8a978317677e64b	docked viewport	WIDTH_F32	0x3308150	1920	1080
+b1f12fd919eae86ab8a978317677e64b	handheld viewport	WIDTH_F32	0x3308d00	1280	720
+b1f12fd919eae86ab8a978317677e64b	aspect ratio	ASPECT_F32	0x319fc7c	0	0

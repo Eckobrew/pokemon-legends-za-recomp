@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
     // the five rows (FPS, SOC, BAT, driver, graph) then blanks; the Style tab: the four choices then blanks
     assert(OVM_TABS == 5 && ov_menu_tabs() == 4 && OVM_PER_TAB == 14 && OVM_ROWS == 16);
     assert(ov_menu_item(0, 0) == OVM_TAB && ov_menu_item(3, 15) == OVM_RESUME);
-    assert(ov_menu_item(0, 3) == OVM_MODE && ov_menu_item(0, 4) == OVM_DISPLAY && ov_menu_item(0, 5) == OVM_SR && ov_menu_item(0, 6) == OVM_SHARP);
+    assert(ov_menu_item(0, 3) == OVM_MODE && ov_menu_item(0, 4) == OVM_DISPLAY && ov_menu_item(0, 5) == OVM_MATCH_DISPLAY && ov_menu_item(0, 6) == OVM_SR && ov_menu_item(0, 7) == OVM_SHARP);
     assert(ov_menu_item(1, 1) == OVM_OVERLAY && ov_menu_item(1, 2) == OVM_OPACITY && ov_menu_item(1, 4) == OVM_ZONE && ov_menu_item(1, 7) == OVM_MENU_BTN && ov_menu_item(1, 8) == OVM_TOUCH && ov_menu_item(1, 9) == OVM_AUDIO);
     assert(ov_menu_item(3, 1) == OVM_EXPORT && ov_menu_item(3, 2) == OVM_IMPORT && ov_menu_item(3, 3) == -1);
     const int hud[10] = {OVM_FPS, OVM_POS, OVM_SIZE, OVM_COLOUR, OVM_OUTLINE, OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH};

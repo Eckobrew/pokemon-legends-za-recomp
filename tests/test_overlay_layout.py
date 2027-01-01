@@ -105,7 +105,7 @@ int main(void) {
 
     // Four tabs (plus LAN when local play is enabled): Graphics, Controls, HUD, Saves.
     assert(ov_menu_item(0, OVM_ROWS - 1) == OVM_RESUME);
-    assert(ov_menu_item(0, 1) == -1 && ov_menu_item(0, 2) == -1 && ov_menu_item(0, 4) == OVM_DISPLAY && ov_menu_item(0, 5) == OVM_SR && ov_menu_item(0, 6) == OVM_SHARP && ov_menu_item(0, 7) == -1 && ov_menu_item(0, 8) == -1 && ov_menu_item(0, OVM_ROWS - 2) == -1);
+    assert(ov_menu_item(0, 1) == -1 && ov_menu_item(0, 2) == -1 && ov_menu_item(0, 4) == OVM_DISPLAY && ov_menu_item(0, 5) == OVM_MATCH_DISPLAY && ov_menu_item(0, 6) == OVM_SR && ov_menu_item(0, 7) == OVM_SHARP && ov_menu_item(0, 8) == -1 && ov_menu_item(0, OVM_ROWS - 2) == -1);
     assert(ov_menu_item(1, 1) == OVM_OVERLAY && ov_menu_item(1, 2) == OVM_OPACITY && ov_menu_item(1, 3) == OVM_EDIT && ov_menu_item(1, 4) == OVM_ZONE && ov_menu_item(1, 5) == OVM_RUMBLE && ov_menu_item(1, 6) == OVM_PAD && ov_menu_item(1, 7) == OVM_MENU_BTN && ov_menu_item(1, 8) == OVM_TOUCH);
     assert(ov_menu_item(2, 1) == OVM_FPS && ov_menu_item(2, 2) == OVM_POS && ov_menu_item(2, 3) == OVM_SIZE && ov_menu_item(2, 4) == OVM_COLOUR && ov_menu_item(2, 5) == OVM_OUTLINE && ov_menu_item(2, 6) == OVM_ROW_FPS && ov_menu_item(2, 10) == OVM_ROW_GRAPH && ov_menu_item(2, 11) == -1);
     assert(ov_menu_item(3, 1) == OVM_EXPORT && ov_menu_item(3, 2) == OVM_IMPORT && ov_menu_item(3, 3) == -1);
@@ -115,11 +115,11 @@ int main(void) {
     // a profile that pins the operation mode (DM_OPMODE_LOCK): the Graphics tab has no Mode row
     assert(ov_menu_item(0, 3) == OVM_MODE);
     mode_available = 0;
-    assert(ov_menu_item(0, 3) == -1 && ov_menu_body_count(0) == 3);
+    assert(ov_menu_item(0, 3) == -1 && ov_menu_body_count(0) == 4);
     mode_available = 1;
     // a profile that offers 30 and 60 fps (DM_FPS_CHOICE): Graphics row 2
     rate_available = 1;
-    assert(ov_menu_item(0, 2) == OVM_RATE && ov_menu_body_count(0) == 5);
+    assert(ov_menu_item(0, 2) == OVM_RATE && ov_menu_body_count(0) == 6);
     rate_available = 0;
     audio_available = 0;
     assert(ov_menu_item(1, 9) == -1);
@@ -135,7 +135,7 @@ int main(void) {
     assert(!strcmp(TR("Resume", "继续游戏"), "继续游戏"));
     ui_zh = 0;
     extra_available = 1;
-    assert(ov_menu_item(0, 8) == OVM_EXTERNAL_SIZE && OVM_VIEW_ROWS == 7);
+    assert(ov_menu_item(0, 9) == OVM_EXTERNAL_SIZE && OVM_VIEW_ROWS == 7);
     float panel[4], hit[4]; ov_menu_rect(1280, 720, panel);
     int offset = ov_menu_scroll_limit(1);
     assert(ov_menu_scroll_rowrect(panel, 1, offset, 8, hit));
