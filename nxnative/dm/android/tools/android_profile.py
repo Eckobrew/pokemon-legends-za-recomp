@@ -132,11 +132,12 @@ class AndroidProfile:
         return PACING.get(self.pacing, []) + self.values('env')
 
     def overlay_table(self):
-        """The gamepad layouts: the default ones with this profile's moves (a moved control's x is a fraction of the window's width: its anchor, no offset)"""
+        """The gamepad layouts: the default ones with this profile's moves (4-token: <layout> <name> <x> <y>; 7-token: <layout> <name> <anchor> <x> <y> <w> <h>)"""
         rows = default_layout(); by = {(r['layout'], r['name']): r for r in rows}
         for v in self.values('overlay'):
             c = v.split()
-            by[c[0], c[1]].update(anchor=c[2], x='0', y=c[3])
+            if len(c) == 7: by[c[0], c[1]].update(anchor=c[2], x=c[3], y=c[4], w=c[5], h=c[6])
+            else: by[c[0], c[1]].update(anchor=c[2], x='0', y=c[3])
         return rows
 
     def check(self):
@@ -168,8 +169,10 @@ class AndroidProfile:
         names = {r['name'] for r in default_layout()}
         for v in self.values('overlay'):
             c = v.split()
-            if len(c) != 4 or c[0] not in LAYOUTS or c[1] not in names or not all(re.fullmatch(r'\d*\.?\d+', x) for x in c[2:]):
-                bad.append(f'overlay {v!r}: <tablet|phone> <control> <x> <y>, control one of {", ".join(sorted(names))}')
+            ok4 = len(c) == 4 and c[0] in LAYOUTS and c[1] in names and all(re.fullmatch(r'\d*\.?\d+', x) for x in c[2:])
+            ok7 = len(c) == 7 and c[0] in LAYOUTS and c[1] in names and re.fullmatch(r'\d*\.?\d+', c[2]) and re.fullmatch(r'-?\d*\.?\d+', c[3]) and all(re.fullmatch(r'\d*\.?\d+', x) for x in c[4:])
+            if not (ok4 or ok7):
+                bad.append(f'overlay {v!r}: <tablet|phone> <control> <x> <y> or <tablet|phone> <control> <anchor> <x> <y> <w> <h>, control one of {", ".join(sorted(names))}')
         if bad: raise ProfileError(f'{self.path}: ' + '; '.join(bad))
 
 

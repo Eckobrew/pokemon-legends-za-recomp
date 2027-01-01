@@ -114,6 +114,16 @@ class AndroidProfiles(unittest.TestCase):
         self.assertNotIn('0.5f, 0.0f, 0.5f', h.split('#define DM_AOV_PHONE')[0])
         with self.assertRaises(android_profile.ProfileError): android_profile.load(profile_dir([('status', 'boots'), ('overlay', 'a 0.5 0.5')]).name)
 
+    def test_header_overlay_geometry(self):
+        d = profile_dir([('status', 'boots'), ('overlay', 'phone a 1 -0.2 0.6 0.15 0.15')])
+        p = android_profile.load(d.name)
+        phone = next(r for r in p.overlay_table() if r['layout'] == 'phone' and r['name'] == 'a')
+        self.assertEqual(tuple(phone[k] for k in ('anchor', 'x', 'y', 'w', 'h')), ('1', '-0.2', '0.6', '0.15', '0.15'))
+        self.assertIn('{OV_BUTTON, 1.0f, -0.2f, 0.6f, 0.15f, 0.15f, DM_BTN_A', android_profile.header(p))
+        for bad in ('phone a 1 -0.2 0.6 0.15', 'phone a 1 -0.2 0.6 bad 0.15', 'phone missing 1 0 0.6 0.15 0.15'):
+            with self.subTest(row=bad), self.assertRaises(android_profile.ProfileError):
+                android_profile.load(profile_dir([('status', 'boots'), ('overlay', bad)]).name)
+
     def test_theme_mapping(self):   # porter packs the game's own pack, the ergo pack for a game the table does not name
         self.assertEqual(android_profile.theme(NEO).name, 'neotwewy'); self.assertEqual(android_profile.theme(NEO.lower()).name, 'neotwewy')
         self.assertEqual(android_profile.theme('0100000000AAA000').name, 'ergo')

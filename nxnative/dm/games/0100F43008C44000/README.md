@@ -15,10 +15,11 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 
 | Row | What it does |
 |---|---|
+| `display=1` | pause menu default on first launch: display |
 | `DM_FPS_HOLD=off` | "off" = no frame hold; any other value holds |
 | `DM_VK_CB_DRAWS=32` | split the frame into command buffers every N draws (128), only before passes with a new depth image; `0` = never |
 | `DM_FPS_CHOICE=1` | 1 = the pause menu's Game tab has a Frame rate row, 30 or 60 fps, which sets DM_FPS_TARGET while the game runs (settings.txt fps_target=) |
-| `DM_UI_THEME=lumiose` | overlay UI palette name: unset keeps the default nx2android palette; "lumiose" selects deep night navy, emerald cyan and gold accents |
+| `DM_UI_THEME=lumiose` | overlay UI palette name: unset keeps the default nx2android palette; "lumiose" selects pale panels, indigo controls, lime and cyan accents |
 | `DM_SHADER_PREP=1` | 1 = skippable and resumable first-run shader and compute pipeline warm-up before starting the game (shader_prep_android.c) |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
@@ -45,7 +46,9 @@ What was tested:
 
 ## Options
 
-- Not recorded.
+- The pause menu groups settings into Graphics, Controls, HUD and Saves. Graphics includes the GPU driver picker and shader preparation; Controls includes the touch layout editor and controller labels.
+- The Lumiose theme uses pale panels, indigo controls, lime accents and optional artwork from the supplied game files. Game and menu surfaces extend across the display cutout. Display defaults to Fill; choose Fit to preserve the whole picture without cropping.
+- Shader preparation can be skipped and resumes on a later launch for the same GPU driver and shader bundle.
 
 ## Quirks and known issues
 

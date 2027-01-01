@@ -19,7 +19,7 @@ extern ANativeWindow *dm_front_window(void);
 extern void vk_shader_prep_entry(uint64_t key, uint32_t stage);
 
 typedef struct {
-    char magic[8];
+    char magic[9];
     char id_hex[65];
     uint32_t done;
     uint32_t total;
@@ -123,12 +123,12 @@ void dm_shader_prep_reset(void) {
 }
 
 const char *dm_shader_prep_status(void) {
-    static char buf[48];
-    if (atomic_load(&g_sp_reset_req)) return "Rebuild";
+    static char buf[32];
+    if (atomic_load(&g_sp_reset_req)) return "Queued";
     uint32_t total = atomic_load(&g_sp_total), done = atomic_load(&g_sp_done);
-    if (atomic_load(&g_sp_completed)) return "Ready (Rebuild)";
+    if (atomic_load(&g_sp_completed)) return "Rebuild";
     if (total > 0 && done > 0 && done < total) {
-        snprintf(buf, sizeof buf, "%u%% (Rebuild)", (unsigned)((uint64_t)done * 100u / total));
+        snprintf(buf, sizeof buf, "%u%%", (unsigned)((uint64_t)done * 100u / total));
         return buf;
     }
     return "Rebuild";

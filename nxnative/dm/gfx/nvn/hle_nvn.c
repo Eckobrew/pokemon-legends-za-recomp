@@ -341,9 +341,47 @@ static void log_layout(const tex_builder_t *b, const nvn_texlayout *L) {
             b->d.width, b->d.height, b->d.depth, b->d.levels, b->d.format, b->d.target, b->layout[0], b->layout[1], b->layout[2],
             b->layout[3], b->layout[4], b->layout[5], b->layout[6], b->layout[7], L->tileH, L->size);
 }
+#ifdef __ANDROID__
+#include <android/native_window.h>
+extern ANativeWindow *dm_front_window(void);
+static double match_display_ar(void) {
+    static int init; static double ar;
+    if (!init) {
+        init = 1;
+        const char *e = getenv("DM_MATCH_DISPLAY");
+        if (e && !strcmp(e, "0")) return 0.0;
+        ANativeWindow *w = dm_front_window();
+        int rw = w ? ANativeWindow_getWidth(w) : 0, rh = w ? ANativeWindow_getHeight(w) : 0;
+        if (rw > 0 && rh > 0) {
+            int dw = rw >= rh ? rw : rh, dh = rw >= rh ? rh : rw;
+            ar = (double)dw / (double)dh;
+            if (ar < 1.25) ar = 1.25;
+            if (ar > 3.6) ar = 3.6;
+        }
+    }
+    return ar;
+}
+static void match_display_widen(nvn_texdesc *d, int has_layout, int has_pkg) {
+    if (has_layout || has_pkg || d->target != NVN_TEXTURE_TARGET_2D || d->levels != 1 || d->depth != 1) return;
+    int is_16_9 = (d->width == 1920 && d->height == 1080) || (d->width == 1280 && d->height == 720) ||
+                  (d->width == 960 && d->height == 540) || (d->width == 480 && d->height == 270);
+    if (!is_16_9) return;
+    // Skip CPU-uploaded / compressed asset textures (only widen display or render-target/compressible textures)
+    if (!(d->flags & (1 | 2 | 4 | 8 | 0x10 | 0x20))) return;
+    double ar = match_display_ar();
+    if (ar <= 0.0) return;
+    uint32_t nw = (uint32_t)(((int)((double)d->height * ar + 1.0)) & ~1);
+    if (nw != d->width) d->width = nw;
+}
+#else
+static void match_display_widen(nvn_texdesc *d, int has_layout, int has_pkg) { (void)d; (void)has_layout; (void)has_pkg; }
+#endif
+
 NVN(nvnTextureBuilderGetStorageSize, size_t, const NVNtextureBuilder *b) {
-    nvn_texlayout L; nvn_tex_layout(&((const tex_builder_t *)b)->d, &L);
-    if (!L.bpb) LOG("[RED] TextureBuilderGetStorageSize unknown format %#x", ((const tex_builder_t *)b)->d.format);
+    nvn_texdesc d = ((const tex_builder_t *)b)->d;
+    match_display_widen(&d, ((const tex_builder_t *)b)->has_layout, ((const tex_builder_t *)b)->pkg_data != NULL);
+    nvn_texlayout L; nvn_tex_layout(&d, &L);
+    if (!L.bpb) LOG("[RED] TextureBuilderGetStorageSize unknown format %#x", d.format);
     log_layout((const tex_builder_t *)b, &L);
     return L.size;
 }
@@ -518,6 +556,7 @@ NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b)
     memset(o, 0, sizeof *o);
     o->magic = MAGIC('T', 'E', 'X', 0); o->d = s->d; o->pool = s->pool; o->off = s->off;
     o->has_layout = s->has_layout; o->has_pkg_data = s->pkg_data != NULL; memcpy(o->layout, s->layout, 8); o->set_swz = s->set_swz; o->stencil = s->stencil; o->swz = s->swz;
+    match_display_widen(&o->d, o->has_layout, o->has_pkg_data);
     nvn_tex_layout(&o->d, &o->L);
     o->mem = s->pool && s->pool->mem ? s->pool->mem + s->off : NULL;
     o->serial = nvn_new_serial(); mtl_tex_init(o);
@@ -1238,9 +1277,30 @@ NVN(nvnCommandBufferSetViewports, void, NVNcommandBuffer *c, int first, int n, c
     if (n > 0) CALLER_CHAIN_LOG("DM_NVN_VIEWPORT_CALLER", "viewport", v[2], v[3]);
     if (n < 0 || first + n > 16) { LOG("[RED] SetViewports first=%d n=%d", first, n); return; }
     p_viewports *r = REC(c, OP_VIEWPORTS, p_viewports); r->first = first; r->n = n;
-    for (int i = 0; i < n; i++) memcpy(r->v[i], v + 4 * i, 16);
+#ifdef __ANDROID__
+    double ar = match_display_ar();
+#else
+    double ar = 0.0;
+#endif
+    for (int i = 0; i < n; i++) {
+        memcpy(r->v[i], v + 4 * i, 16);
+        if (ar > 0.0 && r->v[i][0] == 0.0f && r->v[i][1] == 0.0f) {
+            float vw = r->v[i][2], vh = r->v[i][3];
+            if ((vw == 1920.0f && vh == 1080.0f) || (vw == 1280.0f && vh == 720.0f) ||
+                (vw == 960.0f && vh == 540.0f) || (vw == 480.0f && vh == 270.0f))
+                r->v[i][2] = (float)(((int)((double)vh * ar + 1.0)) & ~1);
+        }
+    }
 }
-NVN(nvnCommandBufferSetScissor, void, NVNcommandBuffer *c, int x, int y, int w, int h) { *REC(c, OP_SCISSOR, p_scissor) = (p_scissor){x, y, w, h}; }
+NVN(nvnCommandBufferSetScissor, void, NVNcommandBuffer *c, int x, int y, int w, int h) {
+#ifdef __ANDROID__
+    if (x == 0 && y == 0 && ((w == 1920 && h == 1080) || (w == 1280 && h == 720) || (w == 960 && h == 540) || (w == 480 && h == 270))) {
+        double ar = match_display_ar();
+        if (ar > 0.0) w = ((int)((double)h * ar + 1.0)) & ~1;
+    }
+#endif
+    *REC(c, OP_SCISSOR, p_scissor) = (p_scissor){x, y, w, h};
+}
 NVN(nvnCommandBufferSetDepthRange, void, NVNcommandBuffer *c, float n, float f) { *REC(c, OP_DEPTH_RANGE, p_depth_range) = (p_depth_range){n, f}; }
 NVN(nvnCommandBufferBindProgram, void, NVNcommandBuffer *c, const NVNprogram *p, int stages) {
     *REC(c, OP_BIND_PROGRAM, p_bind_program) = (p_bind_program){(const prog_t *)p, stages};
@@ -1690,7 +1750,12 @@ NVN(nvnWindowSetPresentInterval, void, NVNwindow *w, int v) {   // the caller in
     ((win_t *)w)->interval = v;
 }
 NVN(nvnWindowSetCrop, void, NVNwindow *w, int x, int y, int ww, int hh) {
-    win_t *o = (win_t *)w; int v[4] = {x, y, ww, hh};
+    win_t *o = (win_t *)w;
+    if (x == 0 && y == 0 && o->ntex && o->tex[0]) {
+        int tw = (int)CTX(o->tex[0])->d.width, th = (int)CTX(o->tex[0])->d.height;
+        if (hh == th && ((ww == 1920 && th == 1080) || (ww == 1280 && th == 720)) && tw > ww) ww = tw;
+    }
+    int v[4] = {x, y, ww, hh};
     if (memcmp(o->crop, v, sizeof v)) LOG("[nvn] WindowCrop %d,%d %dx%d", x, y, ww, hh);
     memcpy(o->crop, v, sizeof v);
 }

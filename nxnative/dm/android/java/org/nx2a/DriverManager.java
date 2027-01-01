@@ -1,25 +1,27 @@
 package org.nx2a;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -58,15 +60,17 @@ final class DriverManager {
         "libVkLayer_khronos_validation.so"
     ));
 
-    private static final int BG_BACKDROP = Color.parseColor("#D809111B");
-    private static final int BG_CARD = Color.parseColor("#F50E1926");
-    private static final int BG_ROW = Color.parseColor("#FF162638");
-    private static final int BG_ROW_ACTIVE = Color.parseColor("#FF123338");
-    private static final int ACCENT = Color.parseColor("#00E5B0");
-    private static final int GOLD = Color.parseColor("#F5C451");
-    private static final int TEXT_MAIN = Color.parseColor("#EEF5FA");
-    private static final int TEXT_DIM = Color.parseColor("#93A8B9");
-    private static final int TEXT_DARK = Color.parseColor("#071318");
+    private static final int BG_BACKDROP = Color.parseColor("#DC242638");
+    private static final int BG_CARD = Color.parseColor("#F7F9FC");
+    private static final int BG_ROW = Color.parseColor("#FFFFFF");
+    private static final int BG_ROW_ACTIVE = Color.parseColor("#36364C");
+    private static final int ACCENT = Color.parseColor("#B5D64D");
+    private static final int INDIGO = Color.parseColor("#36364C");
+    private static final int ROW_BORDER = Color.parseColor("#D6DCE8");
+    private static final int TEXT_MAIN = Color.parseColor("#36364C");
+    private static final int TEXT_DIM = Color.parseColor("#646B84");
+    private static final int TEXT_ON_DARK = Color.parseColor("#FFFFFF");
+    private static final int TEXT_DIM_ON_DARK = Color.parseColor("#D4DCE8");
 
     private static Dialog activeDialog;
 
@@ -217,6 +221,29 @@ final class DriverManager {
         return e.driverDir.equals(ad);
     }
 
+    private static void applyFullScreen(Window w) {
+        if (w == null) return;
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = w.getAttributes();
+            if (lp != null) {
+                lp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                w.setAttributes(lp);
+            }
+        }
+        w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+            WindowInsetsController c = w.getInsetsController();
+            if (c != null) {
+                c.hide(WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        }
+    }
+
     static void showPicker(Activity a) {
         if (a.isFinishing() || a.isDestroyed()) return;
         dismiss();
@@ -233,25 +260,48 @@ final class DriverManager {
         FrameLayout outer = new FrameLayout(a);
         outer.setBackgroundColor(BG_BACKDROP);
         outer.setOnClickListener(v -> dismiss());
-        outer.setOnApplyWindowInsetsListener((v, insets) -> {
-            if (Build.VERSION.SDK_INT >= 30) {
-                Insets sb = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                v.setPadding(sb.left + pad, sb.top + pad, sb.right + pad, sb.bottom + pad);
-            } else {
-                v.setPadding(pad, pad, pad, pad);
-            }
-            return insets;
-        });
+        outer.setPadding(pad, pad, pad, pad);
+
+        FrameLayout cardFrame = new FrameLayout(a);
+        cardFrame.setClickable(true);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(BG_CARD);
+        cardBg.setCornerRadius(16 * d);
+        cardBg.setStroke(Math.max(2, Math.round(2f * d)), INDIGO);
+        cardFrame.setBackground(cardBg);
+        cardFrame.setClipToOutline(true);
+
+        Bitmap bgBmp = GameActivity.loadAssetBitmap(a, "ui/menu_bg.png");
+        if (bgBmp != null) {
+            ImageView bgView = new ImageView(a);
+            bgView.setImageBitmap(bgBmp);
+            bgView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            bgView.setAlpha(0.90f);
+            cardFrame.addView(bgView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
+
+        View topBar = new View(a);
+        topBar.setBackgroundColor(ACCENT);
+        cardFrame.addView(topBar, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, Math.max(4, Math.round(4 * d)), Gravity.TOP));
 
         LinearLayout card = new LinearLayout(a);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(pad, pad, pad, pad);
-        card.setClickable(true);
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(BG_CARD);
-        cardBg.setCornerRadius(16 * d);
-        cardBg.setStroke(Math.max(2, Math.round(1.5f * d)), GOLD);
-        card.setBackground(cardBg);
+
+        Bitmap logoBmp = GameActivity.loadAssetBitmap(a, "ui/menu_logo.png");
+        if (logoBmp != null) {
+            ImageView logo = new ImageView(a);
+            logo.setImageBitmap(logoBmp);
+            logo.setAdjustViewBounds(true);
+            logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, Math.round(50 * d));
+            llp.gravity = Gravity.CENTER_HORIZONTAL;
+            llp.bottomMargin = Math.round(8 * d);
+            card.addView(logo, llp);
+        }
 
         TextView title = new TextView(a);
         title.setText("GPU DRIVER");
@@ -284,8 +334,8 @@ final class DriverManager {
             GradientDrawable rowBg = new GradientDrawable();
             rowBg.setColor(isActive ? BG_ROW_ACTIVE : BG_ROW);
             rowBg.setCornerRadius(10 * d);
-            rowBg.setStroke(Math.max(1, Math.round((isActive ? 1.5f : 1f) * d)),
-                isActive ? ACCENT : Color.parseColor("#336080A0"));
+            rowBg.setStroke(Math.max(1, Math.round((isActive ? 2f : 1f) * d)),
+                isActive ? ACCENT : ROW_BORDER);
             row.setBackground(rowBg);
 
             LinearLayout info = new LinearLayout(a);
@@ -299,13 +349,15 @@ final class DriverManager {
 
             TextView dt = new TextView(a);
             dt.setText(e.detail);
-            dt.setTextColor(TEXT_DIM);
+            dt.setTextColor(isActive ? TEXT_DIM_ON_DARK : TEXT_DIM);
             dt.setTextSize(11);
             info.addView(dt);
             row.addView(info, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             if (e.importedFolder != null) {
-                Button del = makeButton(a, "Delete", Color.parseColor("#44283040"), Color.parseColor("#FF8090"), d);
+                Button del = makeButton(a, "Delete", Color.parseColor("#FCECEE"), Color.parseColor("#C83646"), d);
+                GradientDrawable dgd = (GradientDrawable) del.getBackground();
+                dgd.setStroke(Math.max(1, Math.round(d)), Color.parseColor("#E8B2BA"));
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, Math.round(36 * d));
                 dlp.leftMargin = Math.round(8 * d);
@@ -346,11 +398,11 @@ final class DriverManager {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         flp.topMargin = Math.round(12 * d);
 
-        Button imp = makeButton(a, "Import driver (.zip / .so)...", ACCENT, TEXT_DARK, d);
+        Button imp = makeButton(a, "Import driver (.zip / .so)...", ACCENT, INDIGO, d);
         imp.setOnClickListener(v -> openImportDocument(a));
         footer.addView(imp, new LinearLayout.LayoutParams(0, Math.round(42 * d), 1f));
 
-        Button close = makeButton(a, "Close", Color.parseColor("#FF1C2E42"), TEXT_MAIN, d);
+        Button close = makeButton(a, "Close", INDIGO, TEXT_ON_DARK, d);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, Math.round(42 * d));
         clp.leftMargin = Math.round(10 * d);
@@ -358,19 +410,16 @@ final class DriverManager {
         footer.addView(close, clp);
 
         card.addView(footer, flp);
+        cardFrame.addView(card, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         int maxW = Math.round(Math.min(540 * d, a.getResources().getDisplayMetrics().widthPixels * 0.90f));
-        int maxH = Math.round(a.getResources().getDisplayMetrics().heightPixels * 0.84f);
-        outer.addView(card, new FrameLayout.LayoutParams(maxW, maxH, Gravity.CENTER));
+        int maxH = Math.round(a.getResources().getDisplayMetrics().heightPixels * 0.88f);
+        outer.addView(cardFrame, new FrameLayout.LayoutParams(maxW, maxH, Gravity.CENTER));
         dialog.setContentView(outer);
-        Window w = dialog.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
-            if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
-        }
+        applyFullScreen(dialog.getWindow());
         activeDialog = dialog;
-        try { dialog.show(); } catch (RuntimeException ignored) { activeDialog = null; }
+        try { dialog.show(); } catch (RuntimeException e) { Log.w("dmhost", "DriverManager.showPicker failed", e); activeDialog = null; }
     }
 
     private static Button makeButton(Activity a, String text, int bg, int fg, float d) {
@@ -507,12 +556,77 @@ final class DriverManager {
 
     private static void promptRestart(Activity a, String label) {
         if (a.isFinishing() || a.isDestroyed()) return;
-        new AlertDialog.Builder(a)
-            .setTitle("Driver selected")
-            .setMessage(label + " is saved. Restart now to apply it?")
-            .setPositiveButton("Restart now", (d, w) -> restartApp(a))
-            .setNegativeButton("Next launch", null)
-            .show();
+        dismiss();
+        float d = a.getResources().getDisplayMetrics().density;
+        int pad = Math.round(20 * d);
+        Dialog dialog = new Dialog(a);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(true);
+
+        FrameLayout outer = new FrameLayout(a);
+        outer.setBackgroundColor(BG_BACKDROP);
+        outer.setOnClickListener(v -> dismiss());
+        outer.setPadding(pad, pad, pad, pad);
+
+        FrameLayout cardFrame = new FrameLayout(a);
+        cardFrame.setClickable(true);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(BG_CARD);
+        cardBg.setCornerRadius(16 * d);
+        cardBg.setStroke(Math.max(2, Math.round(2f * d)), INDIGO);
+        cardFrame.setBackground(cardBg);
+        cardFrame.setClipToOutline(true);
+
+        View topBar = new View(a);
+        topBar.setBackgroundColor(ACCENT);
+        cardFrame.addView(topBar, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, Math.max(4, Math.round(4 * d)), Gravity.TOP));
+
+        LinearLayout card = new LinearLayout(a);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(a);
+        title.setText("DRIVER SELECTED");
+        title.setTextColor(TEXT_MAIN);
+        title.setTextSize(17);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setLetterSpacing(0.08f);
+        card.addView(title);
+
+        TextView msg = new TextView(a);
+        msg.setText(label + " is saved. Restart now to apply it?");
+        msg.setTextColor(TEXT_DIM);
+        msg.setTextSize(13);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = Math.round(8 * d);
+        mlp.bottomMargin = Math.round(16 * d);
+        card.addView(msg, mlp);
+
+        LinearLayout btns = new LinearLayout(a);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        btns.setGravity(Gravity.END);
+        Button later = makeButton(a, "Next launch", INDIGO, TEXT_ON_DARK, d);
+        later.setOnClickListener(v -> dismiss());
+        btns.addView(later, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Math.round(40 * d)));
+
+        Button now = makeButton(a, "Restart now", ACCENT, INDIGO, d);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, Math.round(40 * d));
+        nlp.leftMargin = Math.round(10 * d);
+        now.setOnClickListener(v -> restartApp(a));
+        btns.addView(now, nlp);
+        card.addView(btns);
+        cardFrame.addView(card, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+
+        int maxW = Math.round(Math.min(440 * d, a.getResources().getDisplayMetrics().widthPixels * 0.88f));
+        outer.addView(cardFrame, new FrameLayout.LayoutParams(maxW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        dialog.setContentView(outer);
+        applyFullScreen(dialog.getWindow());
+        activeDialog = dialog;
+        try { dialog.show(); } catch (RuntimeException e) { Log.w("dmhost", "DriverManager.promptRestart failed", e); activeDialog = null; }
     }
 
     private static void restartApp(Activity a) {

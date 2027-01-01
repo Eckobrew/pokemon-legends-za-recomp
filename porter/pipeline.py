@@ -1317,7 +1317,7 @@ class Port:
         report.replace(published_report)
         product_cache.stamp(kf, key, self.dmsv, note, complete=complete, companions=(published_report,))
         PROG.end(note)
-        for base in dict.fromkeys((self.work / 'tmp', Path(self.env['WORK']))):
+        for base in dict.fromkeys((self.work / 'tmp', Path(self.env.get('WORK', self.work / 'tmp')))):
             for d in base.glob('shvk_*'): nsp.rmtree(d)   # the translator's work folders
 
     def pull_captures(self):
@@ -1372,7 +1372,7 @@ class Port:
         meta_asset = ['--asset', f'driver/meta.json={self.driver_meta}'] if getattr(self, 'driver_meta', None) else []
         nsp.run([PY, DM / 'android/apk/mkapk.py', self.so, self.apk_path, paths.signing_key(), '--package', self.package, '--label', self.app_name, '--lib', 'dmhost',
                  '--version-code', str(code), '--version-name', self.display]
-                + (['--landscape'] if self.ap.landscape else []) + icon + self.theme() + self.ui_font() + meta_asset + external + ([] if self.o.debug else ['--release'])
+                + (['--landscape'] if self.ap.landscape else []) + icon + self.theme() + self.ui_art() + self.ui_font() + meta_asset + external + ([] if self.o.debug else ['--release'])
                 + (['--game-mode-performance'] if getattr(self, 'gl', None) is False else [])   # only NVN implements the mode's pacing policy; GL keeps OEM interventions
                 + (['--wake-lock'] if self.local_play() else [])   # WAKE_LOCK only in a port with local play (the Wi-Fi lock, lan_android.c)
                 + [a for f in extra_sos for a in ('--extra-so', str(f))],
@@ -1414,6 +1414,32 @@ class Port:
         if missing: say(f'[RED] the gamepad theme {pack.name} has no {", ".join(missing)}: the app draws its gamepad without a theme'); return []
         self.result['theme'] = pack.name; say(f'gamepad theme: {pack.name}')
         return [a for f in files for a in ('--asset', f'overlay/{f.name}={f}')]
+
+    def ui_art(self):
+        """Optional themed menu art from <build>/android/ui/ (menu_bg.png, menu_logo.png), kept outside git.
+        Generates a dark-vignetted 640x400 menu_bg.png from the game icon when none is supplied."""
+        d = self.aw / 'ui'; d.mkdir(parents=True, exist_ok=True)
+        bg, logo = d / 'menu_bg.png', d / 'menu_logo.png'
+        if not bg.is_file():
+            src = next((p for p in (self.aw / 'icon_bg.png', self.aw / 'icon.png', getattr(self, 'game', Path()) / 'icon.jpg', getattr(self, 'base', Path()) / 'icon.jpg') if p.is_file()), None)
+            if src:
+                try:
+                    from PIL import Image, ImageEnhance, ImageFilter
+                    im = Image.open(src).convert('RGBA')
+                    w, h = 640, 400
+                    scale = max(w / im.width, h / im.height)
+                    im = im.resize((int(round(im.width * scale)), int(round(im.height * scale))), Image.LANCZOS)
+                    left, top = (im.width - w) // 2, (im.height - h) // 2
+                    im = im.crop((left, top, left + w, top + h)).filter(ImageFilter.GaussianBlur(10))
+                    im = ImageEnhance.Brightness(im).enhance(0.45)
+                    dark = Image.new('RGBA', (w, h), (9, 17, 27, 175))
+                    Image.alpha_composite(im, dark).save(bg)
+                except (ImportError, OSError):
+                    pass
+        args = []
+        for f in (bg, logo):
+            if f.is_file(): args += ['--asset', f'ui/{f.name}={f}']
+        return args
 
     def ui_font(self):
         """The overlay's font (dm/android/overlay_theme.c dm_overlay_font) and, as its license asks, the license files beside it, as assets/font/"""

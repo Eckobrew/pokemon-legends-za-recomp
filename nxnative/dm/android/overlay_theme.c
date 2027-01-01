@@ -117,3 +117,36 @@ void dm_overlay_theme_done(const ov_theme *t) {
     for (int i = 0; i < 2; i++) if (t == &g_th[i]) { free(g_th[i].px); g_th[i].px = NULL; }
     pthread_mutex_unlock(&g_mu);
 }
+
+static pthread_mutex_t g_ui_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { char name[64]; uint8_t *px; int w, h, tried; } g_ui_cache[8];
+const uint8_t *dm_ui_asset(const char *name, int *w, int *h) {
+    if (!name || !*name) return NULL;
+    pthread_mutex_lock(&g_ui_mu);
+    int slot = -1;
+    for (int i = 0; i < 8; i++) {
+        if (g_ui_cache[i].tried && !strcmp(g_ui_cache[i].name, name)) {
+            if (w) *w = g_ui_cache[i].w;
+            if (h) *h = g_ui_cache[i].h;
+            const uint8_t *px = g_ui_cache[i].px;
+            pthread_mutex_unlock(&g_ui_mu);
+            return px;
+        }
+        if (slot < 0 && !g_ui_cache[i].tried) slot = i;
+    }
+    if (slot < 0) { pthread_mutex_unlock(&g_ui_mu); return NULL; }
+    g_ui_cache[slot].tried = 1;
+    snprintf(g_ui_cache[slot].name, sizeof g_ui_cache[slot].name, "%s", name);
+    size_t n = 0;
+    uint8_t *buf = asset(name, &n);
+    int pw = 0, ph = 0;
+    uint8_t *px = buf ? png_rgba(buf, n, &pw, &ph) : NULL;
+    free(buf);
+    g_ui_cache[slot].px = px; g_ui_cache[slot].w = pw; g_ui_cache[slot].h = ph;
+    if (px) LOG("[ui] loaded %s (%dx%d)", name, pw, ph);
+    if (w) *w = pw;
+    if (h) *h = ph;
+    pthread_mutex_unlock(&g_ui_mu);
+    return px;
+}
+int dm_ui_has_logo(void) { int w = 0, h = 0; return dm_ui_asset("ui/menu_logo.png", &w, &h) != NULL; }

@@ -38,6 +38,7 @@ int dm_menu_btn_available(void) { return 1; }
 int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
 int dm_menu_lan_text(int i, char *o, int c) { (void)i; if (c > 0) o[0] = 0; return 0; }
 float dm_overlay_scale(void) { return 1; }
+int dm_ui_has_logo(void) { return 0; }
 int dm_overlay_off(int l, int c) { (void)l; (void)c; return 0; }
 int dm_overlay_custom(int l, int c, float *x, float *y, float *s) { (void)l; (void)c; (void)x; (void)y; *s = 1; return 0; }
 ''' + opts + r'''
@@ -48,11 +49,13 @@ int main(int argc, char **argv) {
     // the five rows (FPS, SOC, BAT, driver, graph) then blanks; the Style tab: the four choices then blanks
     assert(OVM_TABS == 5 && ov_menu_tabs() == 4 && OVM_PER_TAB == 14 && OVM_ROWS == 16);
     assert(ov_menu_item(0, 0) == OVM_TAB && ov_menu_item(3, 15) == OVM_RESUME);
-    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(0, 2) == OVM_TOUCH && ov_menu_item(0, 3) == OVM_MENU_BTN && ov_menu_item(0, 6) == OVM_ZONE && ov_menu_item(0, 9) == OVM_AUDIO && ov_menu_item(1, 4) == OVM_DISPLAY && ov_menu_item(1, 5) == OVM_MODE && ov_menu_item(1, 6) == OVM_EXPORT && ov_menu_item(1, 7) == OVM_IMPORT && ov_menu_item(1, 8) == -1 && ov_menu_item(1, 9) == -1);
-    const int counter[5] = {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH}, style[5] = {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1};
-    for (int r = 0; r < 5; r++) { assert(ov_menu_item(2, r + 1) == counter[r]); assert(ov_menu_item(3, r + 1) == style[r]); }
-    assert(ov_menu_item(2, 6) == -1 && ov_menu_item(2, 7) == -1 && ov_menu_item(2, 8) == -1 && ov_menu_item(2, 9) == -1 && ov_menu_item(3, 5) == -1 && ov_menu_item(3, 6) == -1 && ov_menu_item(3, 7) == -1 && ov_menu_item(3, 8) == -1 && ov_menu_item(3, 9) == -1);
-    assert(!strcmp(OVM_TAB_NAMES[2], "Counter") && !strcmp(OVM_TAB_NAMES[3], "Style"));
+    assert(ov_menu_item(0, 3) == OVM_MODE && ov_menu_item(0, 4) == OVM_DISPLAY && ov_menu_item(0, 5) == OVM_SR && ov_menu_item(0, 6) == OVM_SHARP);
+    assert(ov_menu_item(1, 1) == OVM_OVERLAY && ov_menu_item(1, 2) == OVM_OPACITY && ov_menu_item(1, 4) == OVM_ZONE && ov_menu_item(1, 7) == OVM_MENU_BTN && ov_menu_item(1, 8) == OVM_TOUCH && ov_menu_item(1, 9) == OVM_AUDIO);
+    assert(ov_menu_item(3, 1) == OVM_EXPORT && ov_menu_item(3, 2) == OVM_IMPORT && ov_menu_item(3, 3) == -1);
+    const int hud[10] = {OVM_FPS, OVM_POS, OVM_SIZE, OVM_COLOUR, OVM_OUTLINE, OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH};
+    for (int r = 0; r < 10; r++) assert(ov_menu_item(2, r + 1) == hud[r]);
+    assert(ov_menu_item(2, 11) == -1 && ov_menu_item(3, 3) == -1);
+    assert(!strcmp(OVM_TAB_NAMES[0], "Graphics") && !strcmp(OVM_TAB_NAMES[1], "Controls") && !strcmp(OVM_TAB_NAMES[2], "HUD") && !strcmp(OVM_TAB_NAMES[3], "Saves"));
     float p[4] = {0, 0, 1000, 700};
     for (int t = 0; t < ov_menu_tabs(); t++) { float r[4]; ov_menu_rowrect(p, 0, r); assert(ov_menu_tab_at(r[0] + (t + 0.5f) * r[2] / ov_menu_tabs(), p) == t); }
     for (int r = 1; r < OVM_ROWS - 1; r++) assert(ov_menu_item(OVM_TAB_LAN, r) == -1);   // local play off: the Multiplayer tab's rows are hidden

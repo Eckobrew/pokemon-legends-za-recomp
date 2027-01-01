@@ -86,6 +86,7 @@ DM_LAUNCH_PARAMS	str		profile	start	hle_oe.c	the launch parameters a multi-progr
 DM_LINK_VTICK	str		debug,ios	?	nvn_mtl.m	
 DM_LOADHASH	str		debug	?	loader.c	
 DM_LOG_FPS	bool	0	debug	start	gfx_vk_present.c	1 = every 600 presents a line on the replay's descriptor caches: memo hits kept and missed by cause, stage sets found by their bindings (rmemo), constant buffer paths and misses, texture views
+DM_MATCH_DISPLAY	bool	1	profile	start	loader.c	1 = dynamically patch supported games' resolution table at launch to match the device's display aspect ratio (0 = keep original 16:9 targets)
 DM_LONGFRAME	str		debug	?	hle_nvn.c	
 DM_MEMSTAT	str		debug,ios	?	memstat.m	
 DM_MEMSTAT_DUMP	int		debug,ios	?	memstat.m	
@@ -294,7 +295,7 @@ DM_TOUCH_STATES	int		profile	start	hle_hid.c	GetTouchScreenStates hands back thi
 DM_UDC_SELFTEST	str		debug,ios	?	nvn_mtl.m	
 DM_UID	str		profile	start	hle_account.c front_android.c	the local user's Uid low word in hex (1-16 digits), or auto: a random value made once per install (uid.txt in internal storage); each device needs its own for local multiplayer, because Pokémon Sword and Shield put the Uid in the advertise data and skip a network that advertises their own user
 DM_UI_LANG	str		app	start	front_android.c	overlay UI language: unset follows the device locale (persist.sys.locale / ro.product.locale); any value starting with "z" ("zh", "zh-CN", "zh-TW") gives Chinese, anything else English. The Chinese strings are Simplified, so every zh* locale gets Simplified Chinese
-DM_UI_THEME	str		profile	start	gfx_vk_present.c	overlay UI palette name: unset keeps the default nx2android palette; "lumiose" selects deep night navy, emerald cyan and gold accents
+DM_UI_THEME	str		profile	start	gfx_vk_present.c	overlay UI palette name: unset keeps the default nx2android palette; "lumiose" selects pale panels, indigo controls, lime and cyan accents
 DM_UNBUFFERED	bool	1	debug	start	front_android.c	0 = motion events (sticks, the d-pad hat, touch moves) come batched to the view's frames as before; default asks for unbuffered dispatch (View.requestUnbufferedDispatch, Android 11+) for joystick and pointer sources
 DM_VK_ALPHA_TEST	bool	0	profile	start	gfx_vk_exec_draws.inc	1 = apply NVN's alpha test (SetAlphaTest / SetAlphaRef): fragments whose colour-0 alpha fails the comparison are discarded
 DM_VK_ASYNC_PIPE	bool	1	profile	live	gfx_vk_exec.c	0 = new pipelines are built on the replay thread, not in the background

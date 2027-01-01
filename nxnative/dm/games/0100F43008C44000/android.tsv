@@ -19,13 +19,50 @@
 # The stubs follow the host's vsync step, gated by the main build ID and original bytes; fps_target selects 60, DM_FPS_TARGET=0 restores the game's own timing.
 # Later PR testers reported on the restored 2.0.2 timing on AYN Thor and RP5; results vary by device. On a 60 Hz RP5, a 60 fps test pin produced uneven ~41 fps,
 # while 30 fps was smooth. The test pin is omitted to leave the adaptive cap in normal use; this final profile has not been tested on the RP5.
+# Standalone UI checked 2026-12-31 on Galaxy S26 SM-S942B (Android 17), bundled RADV Xclipse driver: boot to language selection, touch D-pad down/up,
+# pause/resume, Controls tab switching and scrolling. Game and menu fill the 2340x1080 surface across the cutout. Physical controller and later gameplay
+# were not checked in this UI pass. The touch layout below matches the plza sprite sizes; saved player layout edits still take precedence.
 status	playable
 tested	v393216 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
 package	org.nx2a.plza
 orientation	landscape
+setting	display=1
+overlay	phone	stick_l	0	0.2150	0.5750	0.3107	0.3107
+overlay	phone	stick_r	1	-0.5100	0.8250	0.2816	0.2816
+overlay	phone	dpad	0	0.5100	0.8250	0.2816	0.2816
+overlay	phone	a	1	-0.1338	0.5750	0.1456	0.1456
+overlay	phone	b	1	-0.2600	0.7012	0.1456	0.1456
+overlay	phone	x	1	-0.2600	0.4488	0.1456	0.1456
+overlay	phone	y	1	-0.3862	0.5750	0.1456	0.1456
+overlay	phone	l	0	0.3650	0.0720	0.2087	0.1068
+overlay	phone	zl	0	0.1350	0.0720	0.2087	0.1068
+overlay	phone	r	1	-0.3650	0.0720	0.2087	0.1068
+overlay	phone	zr	1	-0.1350	0.0720	0.2087	0.1068
+overlay	phone	minus	0.5	-0.1800	0.0520	0.0825	0.0825
+overlay	phone	plus	0.5	0.1800	0.0520	0.0825	0.0825
+overlay	phone	ls	0	0.1300	0.9050	0.0922	0.0922
+overlay	phone	rs	1	-0.1300	0.9050	0.0922	0.0922
+overlay	phone	menu	0.5	0.0000	0.0520	0.1456	0.0777
+overlay	tablet	stick_l	0	0.1750	0.5900	0.2316	0.2316
+overlay	tablet	stick_r	1	-0.3900	0.8200	0.2105	0.2105
+overlay	tablet	dpad	0	0.3900	0.8200	0.2105	0.2105
+overlay	tablet	a	1	-0.1150	0.5900	0.0947	0.0947
+overlay	tablet	b	1	-0.2050	0.6800	0.0947	0.0947
+overlay	tablet	x	1	-0.2050	0.5000	0.0947	0.0947
+overlay	tablet	y	1	-0.2950	0.5900	0.0947	0.0947
+overlay	tablet	l	0	0.2580	0.0560	0.1447	0.0737
+overlay	tablet	zl	0	0.0950	0.0560	0.1447	0.0737
+overlay	tablet	r	1	-0.2580	0.0560	0.1447	0.0737
+overlay	tablet	zr	1	-0.0950	0.0560	0.1447	0.0737
+overlay	tablet	minus	0.5	-0.1300	0.0420	0.0605	0.0605
+overlay	tablet	plus	0.5	0.1300	0.0420	0.0605	0.0605
+overlay	tablet	ls	0	0.1000	0.9000	0.0684	0.0684
+overlay	tablet	rs	1	-0.1000	0.9000	0.0684	0.0684
+overlay	tablet	menu	0.5	0.0000	0.0420	0.1053	0.0553
 env	DM_FPS_HOLD=off
 env	DM_VK_CB_DRAWS=32
 env	DM_FPS_CHOICE=1
+env	DM_MATCH_DISPLAY=1
 env	DM_UI_THEME=lumiose
 env	DM_SHADER_PREP=1
 readme_image	docs/images/pokemon-legends-z-a.jpg

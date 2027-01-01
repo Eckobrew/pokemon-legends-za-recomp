@@ -3,6 +3,7 @@
 #include "obb_android.h"
 #include <dirent.h>
 #include <errno.h>
+#include <android/log.h>
 #include <fcntl.h>
 #include <jni.h>
 #include <stdio.h>
@@ -129,15 +130,44 @@ static void write_stamp(const char *root, const char *obb_name, uint64_t obb_siz
     rename(tmp, path);
 }
 
+static void obb_log_exc(JNIEnv *E, const char *where) {
+    if (!E || !(*E)->ExceptionCheck(E)) return;
+    jthrowable ex = (*E)->ExceptionOccurred(E);
+    (*E)->ExceptionClear(E);
+    char msg[512] = "unknown Java exception";
+    if (ex) {
+        jclass tc = (*E)->GetObjectClass(E, ex);
+        jmethodID tm = tc ? (*E)->GetMethodID(E, tc, "toString", "()Ljava/lang/String;") : NULL;
+        jstring js = tm ? (jstring)(*E)->CallObjectMethod(E, ex, tm) : NULL;
+        if ((*E)->ExceptionCheck(E)) (*E)->ExceptionClear(E);
+        if (js) {
+            const char *u = (*E)->GetStringUTFChars(E, js, NULL);
+            if (u) { snprintf(msg, sizeof msg, "%s", u); (*E)->ReleaseStringUTFChars(E, js, u); }
+            (*E)->DeleteLocalRef(E, js);
+        }
+        if (tc) (*E)->DeleteLocalRef(E, tc);
+        (*E)->DeleteLocalRef(E, ex);
+    }
+    LOG("[RED] [obb] %s threw: %s", where, msg);
+    __android_log_print(ANDROID_LOG_ERROR, "dmhost", "[obb] %s threw: %s", where, msg);
+}
+
 static JNIEnv *obb_attach(ANativeActivity *act, int *attached) {
     *attached = 0;
-    if (!act || !act->vm || !act->clazz) return NULL;
+    if (!act || !act->vm || !act->clazz) {
+        LOG("[RED] [obb] obb_attach: missing act/vm/clazz");
+        __android_log_print(ANDROID_LOG_ERROR, "dmhost", "[obb] obb_attach: missing act/vm/clazz");
+        return NULL;
+    }
     JNIEnv *E = NULL;
     if ((*act->vm)->GetEnv(act->vm, (void **)&E, JNI_VERSION_1_6) == JNI_OK) return E;
-    if ((*act->vm)->AttachCurrentThread(act->vm, &E, NULL) == JNI_OK) {
+    jint r = (*act->vm)->AttachCurrentThread(act->vm, &E, NULL);
+    if (r == JNI_OK) {
         *attached = 1;
         return E;
     }
+    LOG("[RED] [obb] AttachCurrentThread failed: %d", (int)r);
+    __android_log_print(ANDROID_LOG_ERROR, "dmhost", "[obb] AttachCurrentThread failed: %d", (int)r);
     return NULL;
 }
 
@@ -150,13 +180,13 @@ static void obb_java_progress(JNIEnv *E, jobject clazz, jmethodID m_prog, int64_
     jstring jl = (*E)->NewStringUTF(E, label ? label : "");
     (*E)->CallVoidMethod(E, clazz, m_prog, (jlong)done, (jlong)total, jl);
     if (jl) (*E)->DeleteLocalRef(E, jl);
-    if ((*E)->ExceptionCheck(E)) (*E)->ExceptionClear(E);
+    obb_log_exc(E, "showObbProgress");
 }
 
 static void obb_java_hide(JNIEnv *E, jobject clazz, jmethodID m_hide) {
     if (!E || !clazz || !m_hide) return;
     (*E)->CallVoidMethod(E, clazz, m_hide);
-    if ((*E)->ExceptionCheck(E)) (*E)->ExceptionClear(E);
+    obb_log_exc(E, "hideObbProgress");
 }
 
 int dm_obb_find_pending(ANativeActivity *act, const char *root, dm_obb_job *out) {
@@ -308,15 +338,23 @@ int dm_obb_run_job(ANativeActivity *act, const char *root, const dm_obb_job *job
 void dm_obb_notify_finished(ANativeActivity *act, int ok) {
     int attached = 0;
     JNIEnv *E = obb_attach(act, &attached);
-    if (E) {
-        jclass c = (*E)->GetObjectClass(E, act->clazz);
-        jmethodID m = c ? (*E)->GetMethodID(E, c, "onObbFinished", "(Z)V") : NULL;
-        if ((*E)->ExceptionCheck(E)) (*E)->ExceptionClear(E);
-        if (m) {
-            (*E)->CallVoidMethod(E, act->clazz, m, (jboolean)(ok ? JNI_TRUE : JNI_FALSE));
-            if ((*E)->ExceptionCheck(E)) (*E)->ExceptionClear(E);
-        }
-        if (c) (*E)->DeleteLocalRef(E, c);
+    if (!E) {
+        LOG("[RED] [obb] notify_finished: no JNIEnv");
+        __android_log_print(ANDROID_LOG_ERROR, "dmhost", "[obb] notify_finished: no JNIEnv");
+        return;
     }
+    jclass c = (*E)->GetObjectClass(E, act->clazz);
+    obb_log_exc(E, "GetObjectClass");
+    jmethodID m = c ? (*E)->GetMethodID(E, c, "onObbFinished", "(Z)V") : NULL;
+    obb_log_exc(E, "GetMethodID(onObbFinished)");
+    if (m) {
+        __android_log_print(ANDROID_LOG_INFO, "dmhost", "[obb] calling onObbFinished(%d)", ok);
+        (*E)->CallVoidMethod(E, act->clazz, m, (jboolean)(ok ? JNI_TRUE : JNI_FALSE));
+        obb_log_exc(E, "CallVoidMethod(onObbFinished)");
+    } else {
+        LOG("[RED] [obb] onObbFinished method not found");
+        __android_log_print(ANDROID_LOG_ERROR, "dmhost", "[obb] onObbFinished method not found");
+    }
+    if (c) (*E)->DeleteLocalRef(E, c);
     obb_detach(act, attached);
 }

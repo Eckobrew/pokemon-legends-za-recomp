@@ -36,6 +36,7 @@ int dm_menu_lan_text(int i, char *o, int c) { (void)i; if (c > 0) o[0] = 0; retu
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
 int dm_overlay_dpi(void) { return 0; }
+int dm_ui_has_logo(void) { return 0; }
 int dm_overlay_off(int l, int c) { return l == 1 && c == hidden_ctl; }
 int dm_overlay_custom(int layout, int ctl, float *x, float *y, float *s) {
     *s = 1;
@@ -102,38 +103,39 @@ int main(void) {
     assert(ov_drag_pos(1100, 600, 1013, 50) == 506.5f);
     assert(ov_drag_pos(1100, 505, 1013, 50) == 508);
 
-    // Thirteen logical rows a tab (five visible, scrolling; the Multiplayer tab fills them): Gamepad has Touch input and Menu button after Show gamepad, Stick area after
-    // Edit layout, and Audio output (when available) in its ninth row, the rest of its rows empty
+    // Four tabs (plus LAN when local play is enabled): Graphics, Controls, HUD, Saves.
     assert(ov_menu_item(0, OVM_ROWS - 1) == OVM_RESUME);
-    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 2) == OVM_SR && ov_menu_item(1, 3) == OVM_SHARP && ov_menu_item(1, 4) == OVM_DISPLAY && ov_menu_item(1, 7) == OVM_IMPORT && ov_menu_item(1, 8) == -1 && ov_menu_item(1, 9) == -1 && ov_menu_item(1, OVM_ROWS - 2) == -1);
-    assert(ov_menu_item(0, 1) == OVM_OVERLAY && ov_menu_item(0, 2) == OVM_TOUCH && ov_menu_item(0, 3) == OVM_MENU_BTN && ov_menu_item(0, 4) == OVM_OPACITY && ov_menu_item(0, 5) == OVM_EDIT && ov_menu_item(0, 6) == OVM_ZONE && ov_menu_item(0, 7) == OVM_RUMBLE);
+    assert(ov_menu_item(0, 1) == -1 && ov_menu_item(0, 2) == -1 && ov_menu_item(0, 4) == OVM_DISPLAY && ov_menu_item(0, 5) == OVM_SR && ov_menu_item(0, 6) == OVM_SHARP && ov_menu_item(0, 7) == -1 && ov_menu_item(0, 8) == -1 && ov_menu_item(0, OVM_ROWS - 2) == -1);
+    assert(ov_menu_item(1, 1) == OVM_OVERLAY && ov_menu_item(1, 2) == OVM_OPACITY && ov_menu_item(1, 3) == OVM_EDIT && ov_menu_item(1, 4) == OVM_ZONE && ov_menu_item(1, 5) == OVM_RUMBLE && ov_menu_item(1, 6) == OVM_PAD && ov_menu_item(1, 7) == OVM_MENU_BTN && ov_menu_item(1, 8) == OVM_TOUCH);
+    assert(ov_menu_item(2, 1) == OVM_FPS && ov_menu_item(2, 2) == OVM_POS && ov_menu_item(2, 3) == OVM_SIZE && ov_menu_item(2, 4) == OVM_COLOUR && ov_menu_item(2, 5) == OVM_OUTLINE && ov_menu_item(2, 6) == OVM_ROW_FPS && ov_menu_item(2, 10) == OVM_ROW_GRAPH && ov_menu_item(2, 11) == -1);
+    assert(ov_menu_item(3, 1) == OVM_EXPORT && ov_menu_item(3, 2) == OVM_IMPORT && ov_menu_item(3, 3) == -1);
     menu_btn_available = 0;
-    assert(ov_menu_item(0, 3) == -1);
+    assert(ov_menu_item(1, 7) == -1);
     menu_btn_available = 1;
-    // a profile that pins the operation mode (DM_OPMODE_LOCK): the Game tab has no Mode row
-    assert(ov_menu_item(1, 5) == OVM_MODE);
+    // a profile that pins the operation mode (DM_OPMODE_LOCK): the Graphics tab has no Mode row
+    assert(ov_menu_item(0, 3) == OVM_MODE);
     mode_available = 0;
-    assert(ov_menu_item(1, 5) == -1 && ov_menu_body_count(1) == 6);
+    assert(ov_menu_item(0, 3) == -1 && ov_menu_body_count(0) == 3);
     mode_available = 1;
-    // a profile that offers 30 and 60 fps (DM_FPS_CHOICE): the Game tab's last row
+    // a profile that offers 30 and 60 fps (DM_FPS_CHOICE): Graphics row 2
     rate_available = 1;
-    assert(ov_menu_item(1, 9) == OVM_RATE && ov_menu_body_count(1) == 8);
+    assert(ov_menu_item(0, 2) == OVM_RATE && ov_menu_body_count(0) == 5);
     rate_available = 0;
     audio_available = 0;
-    assert(ov_menu_item(0, 9) == -1);
+    assert(ov_menu_item(1, 9) == -1);
     audio_available = 1;
-    assert(ov_menu_item(0, 9) == OVM_AUDIO && ov_menu_item(0, 8) == OVM_PAD && ov_menu_item(0, OVM_ROWS - 2) == -1);
+    assert(ov_menu_item(1, 9) == OVM_AUDIO && ov_menu_item(1, 8) == OVM_TOUCH && ov_menu_item(1, OVM_ROWS - 2) == -1);
     ui_zh = 0;
-    assert(!strcmp(OVM_TAB_NAMES[0], "Gamepad") && !strcmp(OVM_TAB_NAMES[1], "Game") && !strcmp(OVM_TAB_NAMES[2], "Counter") && !strcmp(OVM_TAB_NAMES[3], "Style"));
+    assert(!strcmp(OVM_TAB_NAMES[0], "Graphics") && !strcmp(OVM_TAB_NAMES[1], "Controls") && !strcmp(OVM_TAB_NAMES[2], "HUD") && !strcmp(OVM_TAB_NAMES[3], "Saves"));
     assert(!strcmp(FPSO_POS_NAMES[0], "Top left") && !strcmp(FPSO_SIZE_NAMES[3], "Extra large"));
     assert(!strcmp(TR("Resume", "继续游戏"), "Resume"));
     ui_zh = 1;
-    assert(!strcmp(OVM_TAB_NAMES[0], "手柄") && !strcmp(OVM_TAB_NAMES[1], "游戏") && !strcmp(OVM_TAB_NAMES[2], "计数") && !strcmp(OVM_TAB_NAMES[3], "样式"));
+    assert(!strcmp(OVM_TAB_NAMES[0], "图形") && !strcmp(OVM_TAB_NAMES[1], "控制") && !strcmp(OVM_TAB_NAMES[2], "显示") && !strcmp(OVM_TAB_NAMES[3], "存档"));
     assert(!strcmp(FPSO_POS_NAMES[0], "左上") && !strcmp(FPSO_SIZE_NAMES[3], "特大"));
     assert(!strcmp(TR("Resume", "继续游戏"), "继续游戏"));
     ui_zh = 0;
     extra_available = 1;
-    assert(ov_menu_item(1, 8) == OVM_EXTERNAL_SIZE && OVM_VIEW_ROWS == 7);
+    assert(ov_menu_item(0, 8) == OVM_EXTERNAL_SIZE && OVM_VIEW_ROWS == 7);
     float panel[4], hit[4]; ov_menu_rect(1280, 720, panel);
     int offset = ov_menu_scroll_limit(1);
     assert(ov_menu_scroll_rowrect(panel, 1, offset, 8, hit));
@@ -194,6 +196,7 @@ static float g_s = 1; static int g_cust = -1; static float g_cx, g_cy;   /* g_cu
 float dm_overlay_scale(void) { return g_s; }
 int dm_external_active(void) { return 0; }
 int dm_overlay_dpi(void) { return 0; }
+int dm_ui_has_logo(void) { return 0; }
 int dm_overlay_custom(int layout, int ctl, float *x, float *y, float *s) { (void)layout; *s = 1; if (ctl != g_cust) return 0; *x = g_cx; *y = g_cy; return 1; }
 static float gap(const ov_ctl *a, const float p[4], const ov_ctl *b, const float q[4]) {   // < 0: they overlap (round ones as circles, the rest as boxes)
     float dx = fabsf(p[0] - q[0]), dy = fabsf(p[1] - q[1]);
@@ -266,6 +269,7 @@ static int g_ext;   /* the picture on an external display */
 int dm_external_active(void) { return g_ext; }
 static int g_dpi;
 int dm_overlay_dpi(void) { return g_dpi; }
+int dm_ui_has_logo(void) { return 0; }
 int dm_overlay_custom(int layout, int ctl, float *x, float *y, float *s) { (void)layout; *s = 1; if (ctl != g_cust) return 0; *x = g_cx; *y = g_cy; return 1; }
 static float gap(const ov_ctl *a, const float p[4], const ov_ctl *b, const float q[4]) {
     float dx = fabsf(p[0] - q[0]), dy = fabsf(p[1] - q[1]);

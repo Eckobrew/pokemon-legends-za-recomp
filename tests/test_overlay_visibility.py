@@ -67,6 +67,7 @@ int dm_overlay_layout(void) { return layout; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
 int dm_overlay_dpi(void) { return 0; }
+int dm_ui_has_logo(void) { return 0; }
 int dm_overlay_custom(int l, int c, float *x, float *y, float *s) {
     (void)l; (void)c; (void)x; (void)y; *s = 1; return 0;
 }
@@ -441,7 +442,7 @@ static void menu_autohide(void) {
 
     // Default (Shown): always full alpha, available in menu, single tap opens menu.
     assert(dm_menu_btn_available() == 1 && dm_menu_btn_autohide() == 0);
-    assert(ov_menu_item(0, 3) == OVM_MENU_BTN);
+    assert(ov_menu_item(1, 7) == OVM_MENU_BTN);
     assert(dm_menu_btn_fade(fake_ns) == 1.0f);
 
     // Toggling OVM_MENU_BTN enables Auto-hide and persists.
@@ -514,7 +515,7 @@ static void menu_autohide(void) {
 
     // With DM_MENU_BUTTON=0, the setting row is hidden and the top zone passes through to the game.
     atomic_store(&g_menu_btn, 0);
-    assert(dm_menu_btn_available() == 0 && ov_menu_item(0, 3) == -1);
+    assert(dm_menu_btn_available() == 0 && ov_menu_item(1, 7) == -1);
     tap.action = AMOTION_EVENT_ACTION_DOWN; tap.x = m[0]; tap.y = m[1];
     assert(handle_event(&tap) == 1 && touches == 1);
     tap.action = AMOTION_EVENT_ACTION_UP;

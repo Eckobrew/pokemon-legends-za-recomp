@@ -38,6 +38,7 @@ static inline void ov_touch_stick(float x, float y, float radius, int right, flo
 static inline int ov_split_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_OVERLAY_SPLIT"); on = e && atoi(e) > 0; } return on; }
 int dm_external_active(void);   // (front_android.c) the picture is on an external display: the phone's window is all gamepad, with no picture to leave room for
 int dm_overlay_dpi(void);   // the display's density, 0 = unknown
+int dm_ui_has_logo(void);   // 1 when the APK packs optional ui/menu_logo.png
 static inline float ov_band_face_mm(float W, float bandh, int dpi);
 static inline int ov_band(float W, float H, float *y0, float *bh) {   // the band's top and height, for a W x H window; 0: no band
     if (!ov_split_on() || dm_external_active() || W <= 0 || H <= 0 || W / H >= OV_SPLIT_ASPECT) return 0;
@@ -262,7 +263,7 @@ static inline int fpso_scale(int base, int size) { return size == FPSO_SMALL ? (
 // ---- the pause menu: a panel in the middle of the window: a row of tabs, the open tab's rows, and Resume. Everything is placed in a panel rectangle p
 // (x, y, width, height: the window's for touches, the raster's for drawing), so the touches and the drawing agree ----
 enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHARP, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_PAD, OVM_MENU_BTN, OVM_AUDIO, OVM_TOUCH,
-       OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_EXTERNAL_SIZE, OVM_DISPLAY, OVM_RATE, OVM_DRIVER, OVM_SHADERS,
+       OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_EXTERNAL_SIZE, OVM_DISPLAY, OVM_MATCH_DISPLAY, OVM_RATE, OVM_DRIVER, OVM_SHADERS,
        OVM_LAN_ON, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7, OVM_LAN_PS,
        OVM_RESUME, OVM_EXIT, OVM_TAB, OVM_N };   // OVM_TAB: the tabs' row;
             // OVM_ZONE: the sticks' touch area, their circles or half the screen each (dm_overlay_stick_zone); OVM_DISPLAY: Fit, Fill or Stretch (ov_fit above);
@@ -281,13 +282,13 @@ enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHAR
 #define OVM_TABS 5   // the tabs there can be: the fifth, Multiplayer, only when the build has local play (ov_menu_tabs)
 #define OVM_PER_TAB 14   // (a tab's logical row capacity, at most 30: the highlighted row + 1 fits dm_menu_state's 5 bits; the panel keeps OVM_VISIBLE body rows and scrolls)
 static const int OVM_TAB_ITEMS[OVM_TABS][OVM_PER_TAB] = {
-    {OVM_OVERLAY, OVM_TOUCH, OVM_MENU_BTN, OVM_OPACITY, OVM_EDIT, OVM_ZONE, OVM_RUMBLE, OVM_PAD, OVM_AUDIO, -1, -1, -1, -1, -1},
-    {OVM_FPS, OVM_SR, OVM_SHARP, OVM_DISPLAY, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_EXTERNAL_SIZE, OVM_RATE, OVM_DRIVER, OVM_SHADERS, -1, -1, -1},
-    {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, -1, -1, -1, -1, -1, -1, -1, -1, -1},
-    {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+    {OVM_DRIVER, OVM_RATE, OVM_MODE, OVM_DISPLAY, OVM_MATCH_DISPLAY, OVM_SR, OVM_SHARP, OVM_SHADERS, OVM_EXTERNAL_SIZE, -1, -1, -1, -1, -1},
+    {OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_ZONE, OVM_RUMBLE, OVM_PAD, OVM_MENU_BTN, OVM_TOUCH, OVM_AUDIO, -1, -1, -1, -1, -1},
+    {OVM_FPS, OVM_POS, OVM_SIZE, OVM_COLOUR, OVM_OUTLINE, OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, -1, -1, -1, -1},
+    {OVM_EXPORT, OVM_IMPORT, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
     {OVM_LAN_ON, OVM_LAN_PS, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7}};
-static const char *const OVM_TAB_NAMES_EN[OVM_TABS] = {"Gamepad", "Game", "Counter", "Style", "LAN"};   // (LAN: "Multiplayer" would not fit a fifth of the 0.95 panel)
-static const char *const OVM_TAB_NAMES_ZH[OVM_TABS] = {"手柄", "游戏", "计数", "样式", "联机"};
+static const char *const OVM_TAB_NAMES_EN[OVM_TABS] = {"Graphics", "Controls", "HUD", "Saves", "LAN"};   // (LAN: "Multiplayer" would not fit a fifth of the panel)
+static const char *const OVM_TAB_NAMES_ZH[OVM_TABS] = {"图形", "控制", "显示", "存档", "联机"};
 #define OVM_TAB_LAN 4
 // front_android.c: the Multiplayer tab. Bit 0: the tab is shown; bit 1: Local Play is on; bit 2: this device hosts the room (its Kick buttons show);
 // bit 3: this device joined a room (the Room row names its host); bits 4..11: the players' rows (OVM_LAN_P0 ..) that hold a player; bit 12: Wi-Fi power save is on
@@ -346,7 +347,8 @@ static inline int ov_menu_item(int tab, int row) {
     return item;
 }
 #define OV_MENU_ROW 0.115f   // row height, of the window's height
-#define OV_MENU_W 0.95f      // panel width, of the window's height
+#define OV_MENU_W 1.16f      // panel width, of the window's height
+#define OV_MENU_HDR 0.155f   // optional logo header band above the tabs when assets/ui/menu_logo.png is packed
 #define OV_MENU_PAD 0.03f
 #define OV_OPACITY_MIN 20    // the gamepad's opacity, percent (the Opacity slider, settings.txt opacity=)
 #define OV_OPACITY_MAX 80
@@ -363,15 +365,18 @@ static inline int ov_menu_state_hi(int st) { return ((st >> 4 & 15) | (st >> 13 
 int dm_menu_state(void);
 enum { OVX_IDLE, OVX_BUSY, OVX_DONE, OVX_NOSAVE, OVX_FAILED };   // Export save: the button; copying; the export's name; the game has not saved yet; failed
 int dm_save_note(char *out, int cap);   // front_android.c: the outcome (OVX_*) and the last export's name, or why it failed
-static inline float ov_menu_scale(void) { float s = dm_overlay_scale(), fit = 0.92f / (OVM_VIEW_ROWS * OV_MENU_ROW + 2 * OV_MENU_PAD); return s < fit ? s : fit; }
+static inline float ov_menu_hdr(void) { return dm_ui_has_logo() ? OV_MENU_HDR : 0.0f; }
+static inline float ov_menu_total(void) { return ov_menu_hdr() + OVM_VIEW_ROWS * OV_MENU_ROW + 2 * OV_MENU_PAD; }
+static inline float ov_menu_scale(void) { float s = dm_overlay_scale(), fit = 0.92f / ov_menu_total(); return s < fit ? s : fit; }
 static inline void ov_menu_rect(float W, float H, float r[4]) {   // x, y, width, height in window pixels
-    float s = ov_menu_scale(), pw = OV_MENU_W * H * s, ph = (OVM_VIEW_ROWS * OV_MENU_ROW + 2 * OV_MENU_PAD) * H * s;
-    if (pw > W * 0.96f) pw = W * 0.96f;
+    float s = ov_menu_scale(), pw = OV_MENU_W * H * s, ph = ov_menu_total() * H * s;
+    if (pw > W * 0.94f) pw = W * 0.94f;
+    if (ph > H * 0.92f) { float k = (H * 0.92f) / ph; ph *= k; pw *= k; }
     r[0] = (W - pw) / 2; r[1] = (H - ph) / 2; r[2] = pw; r[3] = ph;
 }
 static inline void ov_menu_rowrect(const float p[4], float slot, float r[4]) {
-    float u = p[3] / (OVM_VIEW_ROWS * OV_MENU_ROW + 2 * OV_MENU_PAD);
-    r[0] = p[0] + OV_MENU_PAD * u; r[1] = p[1] + (OV_MENU_PAD + slot * OV_MENU_ROW) * u; r[2] = p[2] - 2 * OV_MENU_PAD * u; r[3] = OV_MENU_ROW * u;
+    float hdr = ov_menu_hdr(), u = p[3] / ov_menu_total();
+    r[0] = p[0] + OV_MENU_PAD * u; r[1] = p[1] + (OV_MENU_PAD + hdr + slot * OV_MENU_ROW) * u; r[2] = p[2] - 2 * OV_MENU_PAD * u; r[3] = OV_MENU_ROW * u;
 }
 static inline int ov_menu_row_at(float x, float y, float W, float H) {   // the row under (x, y): 0..OVM_VIEW_ROWS-1, -1 the panel elsewhere, -2 outside it
     float r[4]; ov_menu_rect(W, H, r);
@@ -443,10 +448,10 @@ enum { OVE_SMALLER, OVE_BIGGER, OVE_RESET, OVE_CANCEL, OVE_SAVE, OVE_GRID, OVE_H
 #define OVE_SCALE_MIN 0.5f   // a control's size factor
 #define OVE_SCALE_MAX 2.0f
 static inline void ov_ed_rect(float W, float H, float r[4]) {   // the toolbar, in window pixels: under the top edge, in the middle (below the menu button's place)
-    float s = ov_menu_scale(); r[2] = fminf(0.85f * H * s, W * 0.96f); r[3] = 0.30f * H * s; r[0] = (W - r[2]) / 2; r[1] = 0.13f * H;
+    float s = ov_menu_scale(); r[2] = fminf(0.85f * H * s, W * 0.94f); r[3] = 0.30f * H * s; r[0] = (W - r[2]) / 2; r[1] = 0.13f * H;
 }
 static inline void ov_ed_prompt_rect(float W, float H, float r[4]) {   // the discard prompt, in the middle
-    float s = ov_menu_scale(); r[2] = fminf(0.75f * H * s, W * 0.9f); r[3] = 0.30f * H * s; r[0] = (W - r[2]) / 2; r[1] = (H - r[3]) / 2;
+    float s = ov_menu_scale(); r[2] = fminf(0.75f * H * s, W * 0.90f); r[3] = 0.30f * H * s; r[0] = (W - r[2]) / 2; r[1] = (H - r[3]) / 2;
 }
 static inline void ov_ed_button(int i, const float p[4], float b[4]) {   // button i in its panel p (the toolbar's, or the prompt's for OVE_DISCARD, OVE_KEEP)
     static const float x0[OVE_ALL] = {0.15f, 1.30f, 2.80f, 5.25f, 7.70f, 0.15f, 7.70f, 0.50f, 5.20f}, w[OVE_ALL] = {1.0f, 1.0f, 2.30f, 2.30f, 2.15f, 7.40f, 2.15f, 4.30f, 4.30f};

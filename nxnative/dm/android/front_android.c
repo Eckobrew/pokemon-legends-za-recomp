@@ -159,6 +159,7 @@ static _Atomic int g_set_lan = 1;   // the Multiplayer tab's Local Play (setting
 static _Atomic int g_set_grid;   // the layout editor's Snap to grid
 static _Atomic int g_set_zone;   // the sticks' touch area: 0 their circles, 1 half the screen each (overlay_layout.h dm_overlay_stick_zone)
 static _Atomic int g_set_display;   // Display: how the picture takes the window, OV_FIT (the default), OV_FILL or OV_STRETCH (overlay_layout.h ov_fit, gfx_vk_present.c)
+static _Atomic int g_set_match_display = 1;   // Match display: dynamically patch resolution to device aspect ratio on launch (settings.txt match_display=)
 // the menu button in play (issue #397): env.txt's DM_MENU_BUTTON=0 (porter port --no-menu-button) leaves it out, as a control the player hid (dm_overlay_hidden):
 // not drawn and not touchable, on the gamepad and over the pause menu, so its corner of the screen is the game's. Back (the system's back gesture or key) and a
 // controller's Home/Menu key open the menu (handle_event); the layout editor shows it darkened. The external screen's gamepad keeps it (externalOverlay)
@@ -230,6 +231,7 @@ static void settings_load(void) {
         else if (sscanf(line, "grid=%d", &v) == 1) atomic_store(&g_set_grid, v != 0);
         else if (sscanf(line, "stick_zone=%d", &v) == 1) atomic_store(&g_set_zone, v != 0);
         else if (sscanf(line, "display=%d", &v) == 1) atomic_store(&g_set_display, v >= 0 && v < OV_DISPLAY_N ? v : OV_FIT);
+        else if (sscanf(line, "match_display=%d", &v) == 1) { atomic_store(&g_set_match_display, v != 0); setenv("DM_MATCH_DISPLAY", v ? "1" : "0", 1); }
         else if (sscanf(line, "labels=%d", &v) == 1) atomic_store(&g_set_labels, v != 0);
         else if (sscanf(line, "menu_autohide=%d", &v) == 1) atomic_store(&g_set_menu_autohide, v != 0);
         else if (sscanf(line, "lan=%d", &v) == 1) atomic_store(&g_set_lan, v != 0);
@@ -260,6 +262,7 @@ static void settings_save(void) {
     fprintf(f, "overlay=%d\nrumble=%d\ndocked=%d\nfps=%d\nsr=%d\nsharpness=%d\nopacity=%d\ngrid=%d\nstick_zone=%d\n", atomic_load(&g_set_overlay), atomic_load(&g_set_rumble), dm_opmode() != 0,
             atomic_load(&g_set_fps), atomic_load(&g_set_sr), atomic_load(&g_set_sharp), atomic_load(&g_set_opacity), atomic_load(&g_set_grid), atomic_load(&g_set_zone));
     fprintf(f, "display=%d\n", atomic_load(&g_set_display));
+    fprintf(f, "match_display=%d\n", atomic_load(&g_set_match_display));
     if (fps_choice() && atomic_load(&g_set_rate)) fprintf(f, "fps_target=%d\n", atomic_load(&g_set_rate));   // (only once the player chose, as labels=)
     fps_opt_write(f);
     if (atomic_load(&g_set_labels) >= 0) fprintf(f, "labels=%d\n", atomic_load(&g_set_labels));   // (only once the player chose: until then env.txt decides)
@@ -387,6 +390,8 @@ static void on_destroy(ANativeActivity *a) { (void)a; dm_perf_gpu_release(); _ex
 
 // ---- input ----
 static AInputQueue *g_queue; static ALooper *g_ilooper;
+static pthread_mutex_t g_queue_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_queue_attached;
 static void input_lat_note(AInputEvent *e), lat_probe_note(AInputEvent *e);   // (below on_input)
 // Java's dialog has its own input channel; hand its events to the normal input thread.
 typedef struct ext_touch { const AInputEvent *event; struct ext_touch *next; unsigned epoch; } ext_touch;
@@ -633,6 +638,7 @@ void dm_overlay_knob(int stick, float *dx, float *dy) { *dx = atomic_load(&g_kno
 static _Atomic int g_stick_at[2][2];   // Stick area half screen: a held stick's centre, x + 1, y + 1 in 1/10000 of the window's width and height (0 = at its place)
 int dm_overlay_stick_zone(void) { return atomic_load(&g_set_zone); }
 int dm_overlay_display(void) { return atomic_load(&g_set_display); }   // gfx_vk_present.c: Fit, Fill or Stretch (overlay_layout.h ov_fit)
+int dm_overlay_match_display(void) { return atomic_load(&g_set_match_display); }   // gfx_vk_present.c: Match display switch (takes effect on next launch)
 int dm_overlay_stick_at(int stick, float W, float H, float b[4]) {
     int x = atomic_load(&g_stick_at[stick & 1][0]), y = atomic_load(&g_stick_at[stick & 1][1]);
     if (!x || !y) return 0;
@@ -822,7 +828,7 @@ int dm_menu_state(void) {
     if (tab == OVM_TAB_LAN && !dm_lan_on()) atomic_store(&g_menu_tab, tab = 0);
     if (tab == OVM_TAB_LAN) lan_refresh();   // the Multiplayer tab: its change count in place of the export's bits (overlay_layout.h)
     int low = tab == OVM_TAB_LAN ? (atomic_load(&g_lan_ver) & 63) << 20 : (atomic_load(&g_sv_st) & 7) << 20 | (atomic_load(&g_sv_n) & 3) << 24;
-    int hi = atomic_load(&g_menu_hi) + 1, slider = tab == 0 ? (atomic_load(&g_set_opacity) - OV_OPACITY_MIN) / 5 : tab == 1 ? atomic_load(&g_set_sharp) / 25 : 0;   // (overlay_layout.h)
+    int hi = atomic_load(&g_menu_hi) + 1, slider = tab == 0 ? atomic_load(&g_set_sharp) / 25 : tab == 1 ? (atomic_load(&g_set_opacity) - OV_OPACITY_MIN) / 5 : 0;   // (overlay_layout.h)
     return atomic_load(&g_set_overlay) | atomic_load(&g_set_rumble) << 1 | (dm_opmode() != 0) << 2 | atomic_load(&g_set_fps) << 3 | (hi & 15) << 4 | (hi >> 4 & 1) << 13 |
            (tab & 1) << 8 | (tab >> 1 & 1) << 19 | (tab >> 2 & 1) << 26 | (atomic_load(&g_fps_ver) & 3) << 29 | (slider & 15) << 9 |
            low | pad_labels() << 28 | atomic_load(&g_set_sr) << 23 |
@@ -843,8 +849,8 @@ int dm_ui_zh(void) {
     atomic_store(&sys, cur);
     return cur;
 }
-// gfx_vk_present.c draws the counter: not while the menu holds the game, except under the pause menu's Counter and Style tabs, where it shows what they change
-int dm_overlay_fps(void) { return atomic_load(&g_menu) ? (atomic_load(&g_menu_tab) == 2 || atomic_load(&g_menu_tab) == 3) && !atomic_load(&g_edit) && !atomic_load(&g_sp_on) && !atomic_load(&g_tx_on) : atomic_load(&g_set_fps); }
+// gfx_vk_present.c draws the counter: not while the menu holds the game, except under the pause menu's HUD tab, where it shows what it changes
+int dm_overlay_fps(void) { return atomic_load(&g_menu) ? atomic_load(&g_menu_tab) == 2 && !atomic_load(&g_edit) && !atomic_load(&g_sp_on) && !atomic_load(&g_tx_on) : atomic_load(&g_set_fps); }
 int dm_overlay_sr(void) { return atomic_load(&g_set_sr); }   // gfx_vk_present.c: the present pass upscales with SGSR 1.0 when the picture grows
 int dm_overlay_sharp(void) { return atomic_load(&g_set_sharp); }   // its Sharpness, percent
 static void menu_open(int hi) {
@@ -947,6 +953,7 @@ static void menu_do(int item) {
     else if (item == OVM_RATE && fps_choice()) { int v = dm_overlay_rate60() ? 30 : 60; atomic_store(&g_set_rate, v); setenv("DM_FPS_TARGET", v == 60 ? "60" : "30", 1); atomic_fetch_add(&g_fps_ver, 1); settings_save(); }   // hle_fpslock.c takes it at the next present
     else if (item == OVM_PAD) { atomic_store(&g_set_labels, !pad_labels()); settings_save(); }   // at once (pad_labels)
     else if (item == OVM_DISPLAY) { menu_display((atomic_load(&g_set_display) + 1) % OV_DISPLAY_N); return; }   // a press steps Fit, Fill, Stretch and round
+    else if (item == OVM_MATCH_DISPLAY) { int on = !atomic_load(&g_set_match_display); atomic_store(&g_set_match_display, on); setenv("DM_MATCH_DISPLAY", on ? "1" : "0", 1); atomic_fetch_add(&g_fps_ver, 1); settings_save(); dm_haptics_android_tap(); dm_overlay_redraw(); return; }
     else if (item == OVM_ZONE) { atomic_store(&g_set_zone, !atomic_load(&g_set_zone)); atomic_fetch_add(&g_fps_ver, 1); settings_save(); }   // (no bit of dm_menu_state is free: the change count draws the panel again)
     else if (item == OVM_TOUCH) { int on = !atomic_load(&g_set_touch);   // Touch input and Gamepad are the two input modes: one on turns the other off (dm_overlay_visible 3 hides the gamepad)
         atomic_store(&g_set_touch, on); atomic_store(&g_set_overlay, !on); atomic_store(&g_overlay, 1); atomic_fetch_add(&g_fps_ver, 1); settings_save(); }
@@ -975,12 +982,12 @@ static void menu_do(int item) {
     if (item >= 0 && item < OVM_N) dm_haptics_android_tap();
     if (item == OVM_RESUME) menu_close(); else dm_overlay_redraw();
 }
-static void menu_touch(AInputEvent *e, float W, float H) {   // a press on a row does it when it lifts there; a tap outside the panel or on the menu button closes
+static void menu_touch(AInputEvent *e, float W, float H) {   // a press on a row does it when it lifts there; a tap outside the panel closes
     int act = AMotionEvent_getAction(e) & AMOTION_EVENT_ACTION_MASK, ai = AMotionEvent_getAction(e) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
     int i = act == AMOTION_EVENT_ACTION_DOWN || act == AMOTION_EVENT_ACTION_UP ? 0 : ai, id = AMotionEvent_getPointerId(e, (size_t)i) & 31;
     float x = AMotionEvent_getX(e, (size_t)i), y = AMotionEvent_getY(e, (size_t)i), p[4], vr[4]; ov_menu_rect(W, H, p); ov_menu_rowrect(p, 0, vr);
     int tab = atomic_load(&g_menu_tab); float offset = ov_menu_scroll_rows(atomic_load(&g_menu_scroll));
-    int c = ctl_at(x, y, W, H), row = c >= 0 && OV_CTLS[c].kind == OV_MENU ? -3 : ov_menu_scroll_row_at(x, y, W, H, tab, offset);
+    int row = ov_menu_scroll_row_at(x, y, W, H, tab, offset);
     float slot = ov_menu_scroll_slot(tab, offset, row);
     int item = row >= 0 ? ov_menu_item(tab, row) : -1;
     if (act == AMOTION_EVENT_ACTION_DOWN || act == AMOTION_EVENT_ACTION_POINTER_DOWN) {
@@ -1750,7 +1757,13 @@ static void *input_thread(void *a) {
             (*E)->DeleteLocalRef(E, c);
         }
     }
+    pthread_mutex_lock(&g_queue_mu);
     g_ilooper = ALooper_prepare(0);
+    if (g_queue && !g_queue_attached) {
+        AInputQueue_attachLooper(g_queue, g_ilooper, 1, on_input, NULL);
+        g_queue_attached = 1;
+    }
+    pthread_mutex_unlock(&g_queue_mu);
     shake_start();
     uint64_t prev = 0, latched = 0, sample = 0; int64_t since = 0;
     for (;;) {
@@ -1772,8 +1785,27 @@ static void *input_thread(void *a) {
     }
     return NULL;
 }
-static void on_queue_created(ANativeActivity *a, AInputQueue *q) { (void)a; g_queue = q; while (!g_ilooper) usleep(1000); AInputQueue_attachLooper(q, g_ilooper, 1, on_input, NULL); }
-static void on_queue_destroyed(ANativeActivity *a, AInputQueue *q) { (void)a; AInputQueue_detachLooper(q); g_queue = NULL; }
+static void on_queue_created(ANativeActivity *a, AInputQueue *q) {
+    (void)a;
+    pthread_mutex_lock(&g_queue_mu);
+    g_queue = q;
+    g_queue_attached = 0;
+    if (g_ilooper) {
+        AInputQueue_attachLooper(q, g_ilooper, 1, on_input, NULL);
+        g_queue_attached = 1;
+    }
+    pthread_mutex_unlock(&g_queue_mu);
+}
+static void on_queue_destroyed(ANativeActivity *a, AInputQueue *q) {
+    (void)a;
+    pthread_mutex_lock(&g_queue_mu);
+    if (g_queue == q) {
+        if (g_queue_attached) AInputQueue_detachLooper(q);
+        g_queue = NULL;
+        g_queue_attached = 0;
+    }
+    pthread_mutex_unlock(&g_queue_mu);
+}
 
 // ---- the host ----
 int main(int argc, char **argv);   // dm/host/main.c
@@ -1975,11 +2007,16 @@ static void *obb_extract_thread(void *arg) {
     pthread_setname_np(pthread_self(), "obb extract");
     int ok = dm_obb_run_job(g_act, g_root, job);
     free(job);
+    LOG("[obb] extract thread done (ok=%d), notifying activity", ok);
     dm_obb_notify_finished(g_act, ok);
     return NULL;
 }
 JNIEXPORT void JNICALL Java_org_nx2a_GameActivity_nativeContinueBoot(JNIEnv *env, jclass cls, jboolean ok) {
     (void)cls;
+    static int continued;
+    __android_log_print(ANDROID_LOG_INFO, "dmhost", "[obb] nativeContinueBoot(ok=%d, g_act=%p)", (int)ok, (void *)g_act);
+    if (continued++) return;
+    LOG("[obb] continuing boot after extraction (ok=%d)", (int)ok);
     if (!ok) {
         LOG("[RED] [obb] failed to extract OBB archive; not starting game");
         g_quit = 1;
@@ -2009,6 +2046,13 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (activity_class) m_obb_done = (*env)->GetMethodID(env, activity_class, "onObbFinished", "(Z)V");
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (activity_class && m_obb_done) {
+        static const JNINativeMethod obb_native[] = {
+            {"nativeContinueBoot", "(Z)V", (void *)Java_org_nx2a_GameActivity_nativeContinueBoot},
+        };
+        (*env)->RegisterNatives(env, activity_class, obb_native, 1);
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    }
     if (activity_class) (*env)->DeleteLocalRef(env, activity_class);
     snprintf(g_root, sizeof g_root, "%s", act->externalDataPath ? act->externalDataPath : act->internalDataPath);
     char p[700];

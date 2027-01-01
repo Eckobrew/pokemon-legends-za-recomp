@@ -21,6 +21,8 @@
 __attribute__((weak)) ANativeWindow *dm_front_window(void) { return NULL; }
 __attribute__((weak)) int dm_external_active(void) { return 0; }
 __attribute__((weak)) int dm_overlay_dpi(void) { return 0; }
+__attribute__((weak)) const uint8_t *dm_ui_asset(const char *name, int *w, int *h) { (void)name; (void)w; (void)h; return NULL; }
+__attribute__((weak)) int dm_ui_has_logo(void) { return 0; }
 static uint64_t g_presents;
 // Vulkan present IDs include overlay redraws; only the game's tickets have a time for the NVN frame statistics.
 enum { PRES_TIMES = 64 };
@@ -99,6 +101,7 @@ __attribute__((weak)) int dm_overlay_visible(void) { return 0; }
 __attribute__((weak)) float dm_overlay_scale(void) { return 1; }
 __attribute__((weak)) void dm_overlay_knob(int stick, float *dx, float *dy) { (void)stick; *dx = *dy = 0; }
 __attribute__((weak)) int dm_overlay_display(void) { return OV_FIT; }   // front_android.c: the pause menu's Display (settings.txt display=)
+__attribute__((weak)) int dm_overlay_match_display(void) { return 1; }   // front_android.c: the pause menu's Match display (settings.txt match_display=)
 __attribute__((weak)) int dm_overlay_stick_zone(void) { return 0; }   // front_android.c: the pause menu's Stick area (settings.txt stick_zone=)
 __attribute__((weak)) int dm_overlay_stick_at(int stick, float W, float H, float b[4]) { (void)stick; (void)W; (void)H; (void)b; return 0; }
 __attribute__((weak)) int64_t dm_overlay_pressed(int ctl, uint64_t bit) { (void)ctl; (void)bit; return 0; }
@@ -419,6 +422,66 @@ static void cv_rrect(const ov_canvas *cv, float x0, float y0, float x1, float y1
     }
 }
 static void cv_disc(const ov_canvas *cv, float cx, float cy, float r, const uint8_t c[4]) { cv_rrect(cv, cx - r, cy - r, cx + r, cy + r, r, c); }
+static void cv_rrect_stroke(const ov_canvas *cv, float x0, float y0, float x1, float y1, float rad, float thick, const uint8_t c[4]) {
+    if (thick <= 0) return;
+    float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f, hx = (x1 - x0) * 0.5f - rad, hy = (y1 - y0) * 0.5f - rad;
+    for (int y = (int)floorf(y0) - 1; y <= (int)ceilf(y1) + 1; y++) for (int x = (int)floorf(x0) - 1; x <= (int)ceilf(x1) + 1; x++) {
+        float qx = fabsf(x + 0.5f - cx) - hx, qy = fabsf(y + 0.5f - cy) - hy, ox = qx > 0 ? qx : 0, oy = qy > 0 ? qy : 0;
+        float d = sqrtf(ox * ox + oy * oy) + fminf(fmaxf(qx, qy), 0) - rad;
+        float cov = fminf(0.5f - d, 0.5f + d + thick);
+        cv_blend(cv, x, y, c, cov);
+    }
+}
+static void cv_pokeball(const ov_canvas *cv, float cx, float cy, float r, int on) {
+    static const uint8_t rim[4] = {54, 54, 76, 255}, top_on[4] = {224, 62, 78, 255}, top_off[4] = {138, 146, 168, 255};
+    static const uint8_t bot_on[4] = {255, 255, 255, 255}, bot_off[4] = {237, 240, 246, 255}, sheen[4] = {255, 255, 255, 110};
+    float stroke = fmaxf(1.2f, r * 0.13f), bh = fmaxf(1.0f, r * 0.13f);
+    float cr_out = r * 0.36f, cr_in = r * 0.22f;
+    const uint8_t *top = on ? top_on : top_off, *bot = on ? bot_on : bot_off;
+    for (int y = (int)floorf(cy - r) - 1; y <= (int)ceilf(cy + r) + 1; y++) for (int x = (int)floorf(cx - r) - 1; x <= (int)ceilf(cx + r) + 1; x++) {
+        float dx = x + 0.5f - cx, dy = y + 0.5f - cy, d = sqrtf(dx * dx + dy * dy);
+        float ocov = 0.5f - (d - r);
+        if (ocov <= 0) continue;
+        if (ocov > 1) ocov = 1;
+        // Start with outer rim dark indigo everywhere inside ball radius
+        float inner = 0.5f - (d - (r - stroke));
+        if (inner <= 0) { cv_blend(cv, x, y, rim, ocov); continue; }
+        cv_blend(cv, x, y, rim, ocov);
+        float icov = inner > 1 ? 1 : inner;
+        // Upper/lower hemispheres separated by center band
+        if (dy < -bh) {
+            float tc = fminf(icov, 0.5f - (dy + bh));
+            cv_blend(cv, x, y, top, tc);
+            if (on) {
+                float hx = dx + r * 0.26f, hy = dy + r * 0.36f, hd = sqrtf(hx * hx + hy * hy);
+                float hcov = fminf(tc, 0.5f - (hd - r * 0.18f));
+                if (hcov > 0) cv_blend(cv, x, y, sheen, hcov);
+            }
+        } else if (dy > bh) {
+            float bc = fminf(icov, 0.5f - (bh - dy));
+            cv_blend(cv, x, y, bot, bc);
+        }
+        // Center button ring and pure white core
+        float brcov = 0.5f - (d - cr_out);
+        if (brcov > 0) cv_blend(cv, x, y, rim, fminf(ocov, brcov));
+        float bicov = 0.5f - (d - cr_in);
+        if (bicov > 0) cv_blend(cv, x, y, bot_on, fminf(ocov, bicov));
+    }
+}
+static void cv_chevron(const ov_canvas *cv, float cx, float cy, float sz, const uint8_t c[4]) {
+    static const uint8_t core[4] = {255, 255, 255, 255};
+    float x0 = cx - sz * 0.45f, x1 = cx + sz * 0.55f, half = sz * 0.62f;
+    for (int y = (int)floorf(cy - half) - 1; y <= (int)ceilf(cy + half) + 1; y++) for (int x = (int)floorf(x0) - 1; x <= (int)ceilf(x1) + 1; x++) {
+        float px = x + 0.5f, py = fabsf(y + 0.5f - cy);
+        if (px < x0 - 1 || px > x1 + 1) continue;
+        float t = (px - x0) / fmaxf(0.001f, x1 - x0);
+        float max_y = half * (1.0f - t);
+        float cov = fminf(fminf(0.5f + (px - x0), 0.5f + (x1 - px)), 0.5f + (max_y - py));
+        if (cov > 0) cv_blend(cv, x, y, c, cov);
+        float ccov = fminf(fminf(0.5f + (px - (x0 + sz * 0.14f)), 0.5f + (x1 - sz * 0.34f - px)), 0.5f + (max_y * 0.45f - py));
+        if (ccov > 0) cv_blend(cv, x, y, core, ccov * 0.7f);
+    }
+}
 static void cv_box(const ov_canvas *cv, const ov_ctl *c, const float b[4], float inset, const uint8_t col[4]) {   // a control's shape filled (b: ov_box), inset texels in
     for (int y = (int)(b[1] - b[3]) - 1; y <= (int)(b[1] + b[3]) + 1; y++) for (int x = (int)(b[0] - b[2]) - 1; x <= (int)(b[0] + b[2]) + 1; x++)
         cv_blend(cv, x, y, col, 0.5f - (ov_sdf(c, b, x + 0.5f - b[0], y + 0.5f - b[1]) + inset));
@@ -427,6 +490,49 @@ static void cv_ring(const ov_canvas *cv, float cx, float cy, float r, float t, c
     for (int y = (int)(cy - r) - 1; y <= (int)(cy + r) + 1; y++) for (int x = (int)(cx - r) - 1; x <= (int)(cx + r) + 1; x++) {
         float d = sqrtf((x + 0.5f - cx) * (x + 0.5f - cx) + (y + 0.5f - cy) * (y + 0.5f - cy));
         cv_blend(cv, x, y, c, fminf(0.5f - (d - r), 0.5f + (d - (r - t))));
+    }
+}
+static void cv_sample_bilerp(const uint8_t *src, int sw, int sh, float sx, float sy, uint8_t out[4]) {
+    if (sx < 0) sx = 0; else if (sx > sw - 1) sx = (float)(sw - 1);
+    if (sy < 0) sy = 0; else if (sy > sh - 1) sy = (float)(sh - 1);
+    int x0 = (int)sx, y0 = (int)sy, x1 = x0 + 1 < sw ? x0 + 1 : x0, y1 = y0 + 1 < sh ? y0 + 1 : y0;
+    float fx = sx - x0, fy = sy - y0;
+    const uint8_t *p00 = src + ((size_t)y0 * sw + x0) * 4, *p10 = src + ((size_t)y0 * sw + x1) * 4;
+    const uint8_t *p01 = src + ((size_t)y1 * sw + x0) * 4, *p11 = src + ((size_t)y1 * sw + x1) * 4;
+    float w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+    for (int k = 0; k < 4; k++) out[k] = (uint8_t)(p00[k] * w00 + p10[k] * w10 + p01[k] * w01 + p11[k] * w11 + 0.5f);
+}
+static void cv_blit_cover_rrect(const ov_canvas *cv, const uint8_t *src, int sw, int sh,
+                                float x0, float y0, float x1, float y1, float rad, float alpha) {
+    float dw = x1 - x0, dh = y1 - y0;
+    if (!src || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || alpha <= 0) return;
+    float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f, hx = dw * 0.5f - rad, hy = dh * 0.5f - rad;
+    float sc = fmaxf(dw / sw, dh / sh), rw = sw * sc, rh = sh * sc;
+    float ox = (rw - dw) * 0.5f, oy = (rh - dh) * 0.5f;
+    for (int y = (int)floorf(y0); y <= (int)ceilf(y1); y++) for (int x = (int)floorf(x0); x <= (int)ceilf(x1); x++) {
+        float px = x + 0.5f, py = y + 0.5f;
+        float qx = fabsf(px - cx) - hx, qy = fabsf(py - cy) - hy, ax = qx > 0 ? qx : 0, ay = qy > 0 ? qy : 0;
+        float d = sqrtf(ax * ax + ay * ay) + fminf(fmaxf(qx, qy), 0) - rad;
+        float cov = 0.5f - d;
+        if (cov <= 0) continue;
+        if (cov > 1) cov = 1;
+        uint8_t col[4];
+        cv_sample_bilerp(src, sw, sh, (px - x0 + ox) / sc - 0.5f, (py - y0 + oy) / sc - 0.5f, col);
+        cv_blend(cv, x, y, col, cov * alpha);
+    }
+}
+static void cv_blit_fit(const ov_canvas *cv, const uint8_t *src, int sw, int sh,
+                        float x0, float y0, float x1, float y1, float alpha) {
+    float dw = x1 - x0, dh = y1 - y0;
+    if (!src || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || alpha <= 0) return;
+    float sc = fminf(dw / sw, dh / sh), rw = sw * sc, rh = sh * sc;
+    float bx0 = x0 + (dw - rw) * 0.5f, by0 = y0 + (dh - rh) * 0.5f;
+    for (int y = (int)floorf(by0); y <= (int)ceilf(by0 + rh); y++) for (int x = (int)floorf(bx0); x <= (int)ceilf(bx0 + rw); x++) {
+        float sx = (x + 0.5f - bx0) / sc - 0.5f, sy = (y + 0.5f - by0) / sc - 0.5f;
+        if (sx < -0.5f || sy < -0.5f || sx > sw - 0.5f || sy > sh - 0.5f) continue;
+        uint8_t col[4];
+        cv_sample_bilerp(src, sw, sh, sx, sy, col);
+        cv_blend(cv, x, y, col, alpha);
     }
 }
 static float cv_text_w(const char *s, int scale) { return (float)(pf_width(dm_overlay_font(), s) * scale); }
@@ -438,6 +544,10 @@ static void cv_text(const ov_canvas *cv, float x, float cy, const char *s, int s
 static uint8_t C_WHITE[4] = {255, 255, 255, 255}, C_ACCENT[4] = {255, 60, 142, 255}, C_HOT[4] = {255, 64, 48, 255};
 static uint8_t C_BG[4] = {14, 14, 20, 236}, C_LINE[4] = {255, 255, 255, 40}, C_HI[4] = {255, 255, 255, 34}, C_DIM[4] = {200, 200, 210, 255}, C_OFF[4] = {80, 80, 92, 255},
                C_KNOB_OFF[4] = {215, 215, 222, 255}, C_GOLD[4] = {245, 196, 81, 255}, C_ON_ACCENT[4] = {255, 255, 255, 255};
+static uint8_t C_PANEL[4] = {14, 14, 20, 236}, C_INDIGO[4] = {54, 54, 76, 255}, C_LIME[4] = {181, 214, 77, 255},
+               C_SKY[4] = {47, 179, 235, 255}, C_CRIMSON[4] = {224, 62, 78, 255}, C_CARD[4] = {255, 255, 255, 238},
+               C_CARD_RIM[4] = {54, 54, 76, 40}, C_TRACK[4] = {214, 220, 234, 255}, C_TRACK_DARK[4] = {36, 38, 56, 255},
+               C_INK[4] = {255, 255, 255, 255}, C_INK_DIM[4] = {200, 200, 210, 255};
 static int g_ui_theme_init, g_ui_lumiose;
 static void ui_theme_init(void) {
     if (g_ui_theme_init) return;
@@ -445,23 +555,63 @@ static void ui_theme_init(void) {
     const char *t = getenv("DM_UI_THEME");
     if (t && !strcmp(t, "lumiose")) {
         g_ui_lumiose = 1;
-        uint8_t w[4] = {236, 247, 245, 255}, a[4] = {0, 229, 176, 255}, bg[4] = {9, 17, 27, 242}, ln[4] = {0, 229, 176, 80},
-                hi[4] = {0, 229, 176, 46}, dm[4] = {154, 186, 188, 255}, off[4] = {25, 44, 58, 255}, ko[4] = {184, 212, 210, 255}, oa[4] = {7, 19, 24, 255};
-        memcpy(C_WHITE, w, 4); memcpy(C_ACCENT, a, 4); memcpy(C_BG, bg, 4); memcpy(C_LINE, ln, 4);
-        memcpy(C_HI, hi, 4); memcpy(C_DIM, dm, 4); memcpy(C_OFF, off, 4); memcpy(C_KNOB_OFF, ko, 4); memcpy(C_ON_ACCENT, oa, 4);
+        // Authentic Lumiose porcelain / indigo / lime palette (keep C_WHITE pure white for glows & tests).
+        uint8_t panel[4] = {245, 247, 251, 248}, ind[4] = {54, 54, 76, 255}, lime[4] = {181, 214, 77, 255},
+                sky[4] = {47, 179, 235, 255}, crim[4] = {224, 62, 78, 255}, card[4] = {255, 255, 255, 238},
+                crim_r[4] = {54, 54, 76, 40}, trk[4] = {214, 220, 234, 255}, trkd[4] = {36, 38, 56, 255},
+                ln[4] = {54, 54, 76, 46}, dm[4] = {108, 114, 138, 255}, ko[4] = {237, 240, 246, 255};
+        memcpy(C_PANEL, panel, 4); memcpy(C_INDIGO, ind, 4); memcpy(C_LIME, lime, 4); memcpy(C_SKY, sky, 4);
+        memcpy(C_CRIMSON, crim, 4); memcpy(C_CARD, card, 4); memcpy(C_CARD_RIM, crim_r, 4);
+        memcpy(C_TRACK, trk, 4); memcpy(C_TRACK_DARK, trkd, 4);
+        memcpy(C_INK, ind, 4); memcpy(C_INK_DIM, dm, 4);
+        memcpy(C_ACCENT, lime, 4); memcpy(C_BG, panel, 4); memcpy(C_LINE, ln, 4);
+        memcpy(C_HI, ind, 4); memcpy(C_DIM, dm, 4); memcpy(C_OFF, trk, 4);
+        memcpy(C_KNOB_OFF, ko, 4); memcpy(C_GOLD, lime, 4); memcpy(C_ON_ACCENT, ind, 4);
+    }
+}
+static void cv_panel_bg(const ov_canvas *cv, float x0, float y0, float x1, float y1, float rad) {
+    if (g_ui_lumiose) {
+        float ins = 2.0f, ir = fmaxf(0, rad - ins);
+        cv_rrect(cv, x0, y0, x1, y1, rad, C_INDIGO);
+        cv_rrect(cv, x0 + ins, y0 + ins, x1 - ins, y1 - ins, ir, C_PANEL);
+        int bw = 0, bh = 0; const uint8_t *bg = dm_ui_asset("ui/menu_bg.png", &bw, &bh);
+        if (bg && bw > 0 && bh > 0) cv_blit_cover_rrect(cv, bg, bw, bh, x0 + ins, y0 + ins, x1 - ins, y1 - ins, ir, 0.92f);
+        if (x1 - x0 > 2 * rad + 8) {
+            float ax0 = x0 + rad, ax1 = x1 - rad, amid = ax0 + (ax1 - ax0) * 0.66f;
+            cv_rrect(cv, ax0, y0 + ins, amid, y0 + ins + 3.0f, 1.5f, C_LIME);
+            cv_rrect(cv, amid, y0 + ins, ax1, y0 + ins + 3.0f, 1.5f, C_SKY);
+        }
+        return;
+    }
+    cv_rrect(cv, x0, y0, x1, y1, rad, C_BG);
+    int bw = 0, bh = 0; const uint8_t *bg = dm_ui_asset("ui/menu_bg.png", &bw, &bh);
+    if (bg && bw > 0 && bh > 0) cv_blit_cover_rrect(cv, bg, bw, bh, x0, y0, x1, y1, rad, 0.45f);
+}
+static void cv_panel_logo(const ov_canvas *cv, const float p[4]) {
+    if (ov_menu_hdr() <= 0.0f) return;
+    int lw = 0, lh = 0; const uint8_t *logo = dm_ui_asset("ui/menu_logo.png", &lw, &lh);
+    float u = p[3] / ov_menu_total(), hdr = ov_menu_hdr();
+    float ly0 = OV_MENU_PAD * u * 0.35f, ly1 = (OV_MENU_PAD + hdr) * u - OV_MENU_PAD * u * 0.20f;
+    if (logo && lw > 0 && lh > 0)
+        cv_blit_fit(cv, logo, lw, lh, OV_MENU_PAD * u * 1.15f, ly0, p[2] - OV_MENU_PAD * u * 1.15f, ly1, 1.0f);
+    if (g_ui_lumiose) {
+        float hcy = (ly0 + ly1) * 0.5f, barh = (ly1 - ly0) * 0.45f, mx = OV_MENU_PAD * u + 2.0f;
+        cv_rrect(cv, mx, hcy - barh * 0.5f, mx + 3.0f, hcy + barh * 0.5f, 1.5f, C_LIME);
+        cv_rrect(cv, p[2] - mx - 3.0f, hcy - barh * 0.5f, p[2] - mx, hcy + barh * 0.5f, 1.5f, C_LIME);
+        cv_rrect(cv, OV_MENU_PAD * u, (OV_MENU_PAD + hdr) * u - 1.0f, p[2] - OV_MENU_PAD * u, (OV_MENU_PAD + hdr) * u, 0.5f, C_LINE);
     }
 }
 static void ov_menu_icon(const ov_canvas *cv, const ov_ctl *c, const float b[4]) {   // the menu button: a dark pill with a ring and three bars
     ui_theme_init();
     uint8_t fill[4] = {20, 20, 26, 170}, ring[4] = {255, 255, 255, 210};
-    if (g_ui_lumiose) { uint8_t lf[4] = {9, 17, 27, 204}, lr[4] = {0, 229, 176, 225}; memcpy(fill, lf, 4); memcpy(ring, lr, 4); }
+    if (g_ui_lumiose) { uint8_t lf[4] = {36, 38, 56, 224}, lr[4] = {181, 214, 77, 240}; memcpy(fill, lf, 4); memcpy(ring, lr, 4); }
     float r = b[3], t = fmaxf(2, r * 0.07f);
     for (int y = (int)(b[1] - b[3]) - 1; y <= (int)(b[1] + b[3]) + 1; y++) for (int x = (int)(b[0] - b[2]) - 1; x <= (int)(b[0] + b[2]) + 1; x++) {
         float d = ov_sdf(c, b, x + 0.5f - b[0], y + 0.5f - b[1]);
         cv_blend(cv, x, y, fill, 0.5f - d); cv_blend(cv, x, y, ring, fminf(0.5f - d, 0.5f + d + t));
     }
     float bw = r * 0.50f, bt = fmaxf(2, r * 0.11f), gap = r * 0.30f, cx = b[0], cy = b[1];
-    for (int k = -1; k <= 1; k++) cv_rrect(cv, cx - bw, cy + k * gap - bt / 2, cx + bw, cy + k * gap + bt / 2, bt / 2, g_ui_lumiose && k == 0 ? C_GOLD : C_WHITE);
+    for (int k = -1; k <= 1; k++) cv_rrect(cv, cx - bw, cy + k * gap - bt / 2, cx + bw, cy + k * gap + bt / 2, bt / 2, g_ui_lumiose && k == 0 ? C_LIME : C_WHITE);
 }
 // the text entry (front_android.c front_text_input), in the pause menu's panel: the game's title for it, the field with the text and a caret, the keyboard
 // (overlay_layout.h ov_kb_*: the same rectangles the touches are tested against) with the highlighted key, and the controller's keys
@@ -470,34 +620,52 @@ static void ov_text_panel(const ov_canvas *cv) {
     ui_theme_init();
     float W = (float)cv->w, H = (float)cv->h, p[4] = {0, 0, W, H}, pad = W * 0.03f;
     static const uint8_t field[4] = {255, 255, 255, 30}, key[4] = {255, 255, 255, 26};
-    cv_rrect(cv, 0, 0, W, H, H * 0.03f, C_BG);
-    if (g_ui_lumiose) { cv_rrect(cv, 1, 1, W - 1, 3, 1, C_LINE); cv_rrect(cv, 1, H - 3, W - 1, H - 1, 1, C_LINE); }
+    cv_panel_bg(cv, 0, 0, W, H, H * 0.03f);
     int ts = (int)fmaxf(1, roundf(H * 0.045f / PF_CAP)), xs = (int)fmaxf(1, roundf(H * 0.06f / PF_CAP)), ks = (int)fmaxf(1, roundf(H * 0.05f / PF_CAP)), hs = (int)fmaxf(1, roundf(H * 0.036f / PF_CAP));
     float room = W - 4 * pad;
     while (title[0] && cv_text_w(title, ts) > room) pf_chop(title, strlen(title));   // a long title is cut
-    cv_text(cv, (W - cv_text_w(title, ts)) / 2, H * 0.07f, title, ts, C_WHITE);
-    cv_rrect(cv, pad, H * 0.14f, W - pad, H * 0.27f, H * 0.02f, g_ui_lumiose ? C_HI : field);
+    cv_text(cv, (W - cv_text_w(title, ts)) / 2, H * 0.07f, title, ts, C_INK);
+    if (g_ui_lumiose) {
+        cv_rrect(cv, pad, H * 0.14f, W - pad, H * 0.27f, H * 0.02f, C_WHITE);
+        cv_rrect_stroke(cv, pad, H * 0.14f, W - pad, H * 0.27f, H * 0.02f, 1.5f, C_INDIGO);
+    } else cv_rrect(cv, pad, H * 0.14f, W - pad, H * 0.27f, H * 0.02f, field);
     char shown[260]; snprintf(shown, sizeof shown, "%s_", text);   // the caret
     const char *s = shown; while (*s && cv_text_w(s, xs) > room) pf_next(&s);   // the end of a long text
-    cv_text(cv, 2 * pad, H * 0.205f, s, xs, C_WHITE);
+    cv_text(cv, 2 * pad, H * 0.205f, s, xs, C_INK);
     const char *wide[4] = {TR("Shift", "大小写"), TR("Space", "空格"), TR("Del", "退格"), TR("OK", "确定")};
     for (int i = 0; i < OVK_N; i++) {
         float r[4]; ov_kb_key(i, p, r);
         int on = i == sel || (i == OVK_SHIFT && shift);
-        cv_rrect(cv, r[0], r[1], r[0] + r[2], r[1] + r[3], r[3] * 0.18f, i == sel ? C_ACCENT : on ? field : key);
+        if (g_ui_lumiose) {
+            float rad = r[3] * 0.18f;
+            cv_rrect(cv, r[0], r[1], r[0] + r[2], r[1] + r[3], rad, i == sel ? C_LIME : i == OVK_OK ? C_INDIGO : on ? C_TRACK : C_WHITE);
+            cv_rrect_stroke(cv, r[0], r[1], r[0] + r[2], r[1] + r[3], rad, i == sel ? 1.5f : 1.0f, i == sel ? C_INDIGO : C_CARD_RIM);
+        } else cv_rrect(cv, r[0], r[1], r[0] + r[2], r[1] + r[3], r[3] * 0.18f, i == sel ? C_ACCENT : on ? field : key);
         char one[2] = {(char)ov_kb_char(i, shift), 0}; const char *l = i < 40 ? one : wide[i - 40];
         int ls = ks; while (ls > 1 && cv_text_w(l, ls) > r[2] * 0.85f) ls--;   // a wide key's word fits inside it
-        cv_text(cv, r[0] + (r[2] - cv_text_w(l, ls)) / 2, r[1] + r[3] / 2, l, ls, i == sel ? C_ON_ACCENT : i == OVK_OK ? C_ACCENT : C_WHITE);
+        const uint8_t *kc = g_ui_lumiose ? (i == sel ? C_INDIGO : i == OVK_OK ? C_WHITE : C_INDIGO) : (i == sel ? C_ON_ACCENT : i == OVK_OK ? C_ACCENT : C_WHITE);
+        cv_text(cv, r[0] + (r[2] - cv_text_w(l, ls)) / 2, r[1] + r[3] / 2, l, ls, kc);
     }
     const char *k = TR("A key  B delete  Y shift  + OK  - cancel", "A 输入  B 删除  Y 大小写  + 确定  - 取消");   // one line, centred, smaller until it fits
     while (hs > 1 && cv_text_w(k, hs) > W - 2 * pad) hs--;
-    cv_text(cv, (W - cv_text_w(k, hs)) / 2, H * 0.95f, k, hs, C_DIM);
+    cv_text(cv, (W - cv_text_w(k, hs)) / 2, H * 0.95f, k, hs, C_INK_DIM);
 }
 static void cv_button(const ov_canvas *cv, const float b[4], const char *l, int fill, int held) {   // a rounded button with its word, as large as fits
     ui_theme_init();
+    float rad = b[3] * 0.28f;
+    if (g_ui_lumiose) {
+        const uint8_t *bg = held ? C_LIME : fill ? C_INDIGO : C_CARD;
+        const uint8_t *rim = held ? C_INDIGO : fill ? C_LIME : C_CARD_RIM;
+        const uint8_t *fg = held ? C_INDIGO : fill ? C_WHITE : C_INDIGO;
+        cv_rrect(cv, b[0], b[1], b[0] + b[2], b[1] + b[3], rad, bg);
+        cv_rrect_stroke(cv, b[0], b[1], b[0] + b[2], b[1] + b[3], rad, (held || fill) ? 1.5f : 1.0f, rim);
+        int s = (int)fmaxf(1, roundf(b[3] * 0.50f / PF_CAP)); while (s > 1 && cv_text_w(l, s) > b[2] * 0.84f) s--;
+        cv_text(cv, b[0] + (b[2] - cv_text_w(l, s)) / 2, b[1] + b[3] / 2, l, s, fg);
+        return;
+    }
     static const uint8_t face[4] = {255, 255, 255, 30}, rim[4] = {255, 255, 255, 90};
-    float rad = b[3] * 0.28f; cv_rrect(cv, b[0], b[1], b[0] + b[2], b[1] + b[3], rad, held ? C_WHITE : g_ui_lumiose ? C_LINE : rim);
-    cv_rrect(cv, b[0] + 2, b[1] + 2, b[0] + b[2] - 2, b[1] + b[3] - 2, rad - 2, held ? C_ACCENT : fill ? C_ACCENT : g_ui_lumiose ? C_OFF : face);
+    cv_rrect(cv, b[0], b[1], b[0] + b[2], b[1] + b[3], rad, held ? C_WHITE : rim);
+    cv_rrect(cv, b[0] + 2, b[1] + 2, b[0] + b[2] - 2, b[1] + b[3] - 2, rad - 2, held ? C_ACCENT : fill ? C_ACCENT : face);
     int s = (int)fmaxf(1, roundf(b[3] * 0.40f / PF_CAP)); while (s > 1 && cv_text_w(l, s) > b[2] * 0.82f) s--;
     cv_text(cv, b[0] + (b[2] - cv_text_w(l, s)) / 2, b[1] + b[3] / 2, l, s, (held || fill) ? C_ON_ACCENT : C_WHITE);
 }
@@ -523,6 +691,7 @@ static const char *ovm_label(int it) {
     case OVM_SHADERS: return TR("Shader cache", "着色器缓存");
     case OVM_ZONE: return TR("Stick area", "摇杆区域");
     case OVM_DISPLAY: return TR("Display", "画面");
+    case OVM_MATCH_DISPLAY: return TR("Match display", "匹配屏幕");
     case OVM_RATE: return TR("Frame rate", "帧率");
     case OVM_TOUCH: return TR("Touch input", "触控输入");
     case OVM_ROW_FPS: return TR("FPS row", "帧率行");
@@ -598,11 +767,8 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
         }
         if (need <= rw) break;
     }
-    cv_rrect(cv, 0, 0, p[2], p[3], rh * 0.18f, C_BG);
-    if (g_ui_lumiose) {
-        cv_rrect(cv, 0, 0, p[2], 3, 1, C_ACCENT);
-        cv_rrect(cv, 0, p[3] - 3, p[2], p[3], 1, C_GOLD);
-    }
+    cv_panel_bg(cv, 0, 0, p[2], p[3], rh * 0.18f);
+    cv_panel_logo(cv, p);
     float first[4], last[4]; ov_menu_rowrect(p, 1, first); ov_menu_rowrect(p, OVM_VIEW_ROWS - 1, last);
     uint32_t top = (uint32_t)ceilf(first[1]), bottom = (uint32_t)floorf(last[1]);
     ov_canvas body = *cv; body.y0 += top; body.h = bottom > top ? bottom - top : 0;
@@ -613,9 +779,45 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
         float shift = in_body ? top : 0, slot = ov_menu_scroll_slot(tab, offset, row), paint_p[4] = {p[0], p[1] - shift, p[2], p[3]};
         r[1] -= shift; float cy = r[1] + rh / 2, x1 = r[0] + rw - rh * 0.15f;
         if (it < 0) continue;
-        if (row == sel) cv_rrect(target, r[0], r[1] + rh * 0.08f, r[0] + rw, r[1] + rh * 0.92f, rh * 0.14f, C_HI);
-        if (it == OVM_TAB) {   // the tabs: a segmented bar, the open one filled
-            int nt = ov_menu_tabs(); float th = rh * 0.62f, tw = rw / nt;
+        int is_sel = row == sel;
+        if (in_body && g_ui_lumiose) {
+            float cy0 = r[1] + rh * 0.07f, cy1 = r[1] + rh * 0.93f, crad = rh * 0.16f;
+            if (is_sel) {
+                cv_rrect(target, r[0], cy0, r[0] + rw, cy1, crad, C_INDIGO);
+                cv_rrect_stroke(target, r[0], cy0, r[0] + rw, cy1, crad, 1.8f, C_LIME);
+                cv_chevron(target, r[0] + rh * 0.145f, cy, rh * 0.11f, C_LIME);
+            } else {
+                cv_rrect(target, r[0], cy0, r[0] + rw, cy1, crad, C_CARD);
+                cv_rrect_stroke(target, r[0], cy0, r[0] + rw, cy1, crad, 1.0f, C_CARD_RIM);
+                cv_rrect(target, r[0] + 6.0f, r[1] + rh * 0.24f, r[0] + 9.0f, r[1] + rh * 0.76f, 1.5f, C_SKY);
+            }
+        } else if (is_sel) {
+            cv_rrect(target, r[0], r[1] + rh * 0.08f, r[0] + rw, r[1] + rh * 0.92f, rh * 0.14f, C_HI);
+        }
+        if (it == OVM_TAB) {   // the tabs: individual pills in Lumiose theme, segmented bar otherwise
+            int nt = ov_menu_tabs(); float tw = rw / nt;
+            if (g_ui_lumiose) {
+                static const uint8_t tab_idle[4] = {228, 233, 243, 255}, tab_rim[4] = {54, 54, 76, 48};
+                float th = rh * 0.66f, pgap = rh * 0.045f, trad = th * 0.32f;
+                int ts = is;
+                for (int k = 0; k < nt; k++)
+                    while (ts > 1 && cv_text_w(OVM_TAB_NAMES[k], ts) > tw - 2 * pgap - sh * 0.45f) ts--;
+                for (int k = 0; k < nt; k++) {
+                    float tx0 = r[0] + k * tw + pgap, tx1 = r[0] + (k + 1) * tw - pgap, ty0 = cy - th * 0.5f, ty1 = cy + th * 0.5f;
+                    if (k == tab) {
+                        cv_rrect(target, tx0, ty0, tx1, ty1, trad, C_INDIGO);
+                        cv_rrect(target, tx0 + trad * 0.7f, ty1 - 3.5f, tx1 - trad * 0.7f, ty1 - 0.5f, 1.5f, C_LIME);
+                        if (is_sel) cv_rrect_stroke(target, tx0, ty0, tx1, ty1, trad, 1.6f, C_LIME);
+                    } else {
+                        cv_rrect(target, tx0, ty0, tx1, ty1, trad, tab_idle);
+                        cv_rrect_stroke(target, tx0, ty0, tx1, ty1, trad, 1.0f, tab_rim);
+                    }
+                    cv_text(target, tx0 + (tx1 - tx0 - cv_text_w(OVM_TAB_NAMES[k], ts)) * 0.5f, cy, OVM_TAB_NAMES[k], ts, k == tab ? C_WHITE : C_INDIGO);
+                }
+                cv_rrect(target, r[0], r[1] + rh - 1, r[0] + rw, r[1] + rh, 0.5f, C_LINE);
+                continue;
+            }
+            float th = rh * 0.62f;
             cv_rrect(target, r[0], cy - th / 2, r[0] + rw, cy + th / 2, th / 2, C_OFF);
             cv_rrect(target, r[0] + tab * tw, cy - th / 2, r[0] + (tab + 1) * tw, cy + th / 2, th / 2, C_ACCENT);
             int ts = is;
@@ -625,13 +827,30 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
             cv_rrect(target, r[0], r[1] + rh - 1, r[0] + rw, r[1] + rh, 0.5f, C_LINE);
             continue;
         }
-        if (it == OVM_RESUME) {   // the bottom row: Exit game on the left half, Resume on the right, each centred in its half (menu_touch splits at the same midline)
+        if (it == OVM_RESUME) {   // the bottom row: Exit game on the left half, Resume on the right, each as a crisp pill matching menu_touch's midline split
             cv_rrect(target, r[0], r[1], r[0] + rw, r[1] + 1, 0.5f, C_LINE);
             const char *x = dm_menu_exit_armed() ? TR("Exit game?", "退出游戏?") : ovm_label(OVM_EXIT), *w = ovm_label(OVM_RESUME);
-            cv_text(target, r[0] + rw / 4 - cv_text_w(x, is) / 2, cy, x, is, dm_menu_exit_armed() ? C_ACCENT : C_WHITE);
-            cv_text(target, r[0] + rw * 3 / 4 - cv_text_w(w, is) / 2, cy, w, is, C_ACCENT);
+            float bgap = rh * 0.18f, bh = rh * 0.64f, bw = rw * 0.5f - bgap * 1.5f;
+            float bl[4] = {r[0] + bgap, cy - bh * 0.5f, bw, bh};
+            float br[4] = {r[0] + rw * 0.5f + bgap * 0.5f, cy - bh * 0.5f, bw, bh};
+            if (g_ui_lumiose) {
+                static const uint8_t exit_bg[4] = {232, 236, 244, 255}, exit_rim[4] = {217, 68, 82, 255}, exit_ink[4] = {184, 50, 66, 255};
+                int armed = dm_menu_exit_armed();
+                float rad = bh * 0.30f;
+                cv_rrect(target, bl[0], bl[1], bl[0] + bl[2], bl[1] + bl[3], rad, armed ? C_CRIMSON : exit_bg);
+                cv_rrect_stroke(target, bl[0], bl[1], bl[0] + bl[2], bl[1] + bl[3], rad, 1.5f, armed ? C_INDIGO : exit_rim);
+                int xs = (int)fmaxf(1, roundf(bh * 0.40f / PF_CAP)); while (xs > 1 && cv_text_w(x, xs) > bl[2] * 0.82f) xs--;
+                cv_text(target, bl[0] + (bl[2] - cv_text_w(x, xs)) * 0.5f, cy, x, xs, armed ? C_WHITE : exit_ink);
+                cv_button(target, br, w, 1, is_sel);
+                continue;
+            }
+            cv_button(target, bl, x, dm_menu_exit_armed(), 0);
+            cv_button(target, br, w, 1, is_sel);
             continue;
         }
+        const uint8_t *lbl_col = g_ui_lumiose ? (is_sel ? C_WHITE : C_INK) : C_WHITE;
+        const uint8_t *dim_col = g_ui_lumiose && is_sel ? (const uint8_t[4]){220, 226, 240, 255} : C_DIM;
+        float lbl_x = r[0] + rh * (g_ui_lumiose ? 0.29f : 0.15f);
         const char *lbl = ovm_label(it), *btn = ovm_button(it);
         if (it == OVM_LAN_ROOM || (it >= OVM_LAN_LIST && it <= OVM_LAN_P7)) {   // the room and its players: a box with a row per player, a Kick button by each for the host
             int lan = dm_menu_lan_available(), last = OVM_LAN_LIST; char v[80]; int vs = is;
@@ -639,7 +858,7 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
             if (it == OVM_LAN_ROOM || it == OVM_LAN_LIST) {
                 if (it == OVM_LAN_ROOM) dm_menu_lan_text(it, v, sizeof v); else snprintf(v, sizeof v, "%s", lbl);
                 while (vs > 1 && cv_text_w(v, vs) > rw - rh * 0.3f) vs--;
-                cv_text(target, r[0] + rh * 0.15f, cy, v, vs, row == sel ? C_WHITE : C_DIM);
+                cv_text(target, lbl_x, cy, v, vs, is_sel ? C_WHITE : dim_col);
                 if (it == OVM_LAN_ROOM) continue;
             }
             float bx0 = r[0] + rh * 0.08f, bx1 = r[0] + rw - rh * 0.08f, ln = 1;
@@ -652,55 +871,97 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
                 dm_menu_lan_text(it, v, sizeof v);
                 float room = (kick ? k[0] : bx1) - (r[0] + rh * 0.35f) - rh * 0.15f;
                 while (vs > 1 && cv_text_w(v, vs) > room) vs--;
-                cv_text(target, r[0] + rh * 0.35f, cy, v, vs, row == sel ? C_WHITE : C_DIM);
+                cv_text(target, r[0] + rh * 0.35f, cy, v, vs, is_sel ? C_WHITE : dim_col);
             }
             continue;
         }
-        cv_text(target, r[0] + rh * 0.15f, cy, lbl, is, row == sel ? C_WHITE : C_DIM);
+        cv_text(target, lbl_x, cy, lbl, is, lbl_col);
         if (it == OVM_OPACITY || it == OVM_SHARP) {   // a slider: its track, filled to the value, the knob and the percent
             int val = it == OVM_OPACITY ? op : (st >> 9 & 7) * 25;
             float span = it == OVM_OPACITY ? (float)(OV_OPACITY_MAX - OV_OPACITY_MIN) : 100.0f, lvl = it == OVM_OPACITY ? (float)(op - OV_OPACITY_MIN) : (float)val;
-            float t[3]; ov_menu_track(paint_p, slot, t); float f = lvl / span, th = fmaxf(2, rh * 0.08f), kr = rh * 0.20f;
+            float t[3]; ov_menu_track(paint_p, slot, t); float f = lvl / span, th = fmaxf(g_ui_lumiose ? 3.0f : 2.0f, rh * (g_ui_lumiose ? 0.10f : 0.08f)), kr = rh * (g_ui_lumiose ? 0.21f : 0.20f);
             f = f < 0 ? 0 : f > 1 ? 1 : f;
-            cv_rrect(target, t[0], t[1] - th / 2, t[0] + t[2], t[1] + th / 2, th / 2, C_OFF);
-            cv_rrect(target, t[0], t[1] - th / 2, t[0] + f * t[2], t[1] + th / 2, th / 2, C_ACCENT);
-            cv_disc(target, t[0] + f * t[2], t[1], kr, C_WHITE);
-            char v[8]; snprintf(v, sizeof v, "%d%%", val); cv_text(target, x1 - cv_text_w(v, is), cy, v, is, C_WHITE);
+            cv_rrect(target, t[0], t[1] - th / 2, t[0] + t[2], t[1] + th / 2, th / 2, g_ui_lumiose ? (is_sel ? C_TRACK_DARK : C_INDIGO) : C_OFF);
+            cv_rrect(target, t[0], t[1] - th / 2, t[0] + f * t[2], t[1] + th / 2, th / 2, g_ui_lumiose ? C_LIME : C_ACCENT);
+            if (g_ui_lumiose) cv_pokeball(target, t[0] + f * t[2], t[1], kr, 1);
+            else cv_disc(target, t[0] + f * t[2], t[1], kr, C_WHITE);
+            char v[8]; snprintf(v, sizeof v, "%d%%", val);
+            if (g_ui_lumiose) {
+                float vw = cv_text_w(v, is), px0 = x1 - vw - sh * 0.55f, ph = rh * 0.44f;
+                cv_rrect(target, px0, cy - ph * 0.5f, x1, cy + ph * 0.5f, ph * 0.35f, C_LIME);
+                cv_text(target, px0 + (x1 - px0 - vw) * 0.5f, cy, v, is, C_INDIGO);
+            } else cv_text(target, x1 - cv_text_w(v, is), cy, v, is, C_WHITE);
         } else if (it == OVM_EXPORT && (st >> 20 & 7) != OVX_IDLE) {   // the export's outcome in place of its button: its name, or why there is none
             char nm[64], v[80]; int x = dm_save_note(nm, sizeof nm), vs = is;
             snprintf(v, sizeof v, "%s", x == OVX_BUSY ? TR("Exporting...", "导出中...") : x == OVX_DONE ? nm : x == OVX_NOSAVE ? TR("No save yet", "还没有存档") : TR("Failed", "失败"));
             while (vs > 1 && cv_text_w(v, vs) > rw - cv_text_w(lbl, is) - gap - rh * 0.3f) vs--;
-            cv_text(target, x1 - cv_text_w(v, vs), cy, v, vs, x == OVX_FAILED ? C_ACCENT : C_WHITE);
+            cv_text(target, x1 - cv_text_w(v, vs), cy, v, vs, x == OVX_FAILED ? (g_ui_lumiose ? C_CRIMSON : C_ACCENT) : lbl_col);
         } else if (it == OVM_LAN_NAME) {   // the User Name: a field with the name; a tap opens the text entry
             char v[40]; int vs = is; dm_menu_lan_text(it, v, sizeof v);
             float room = rw - cv_text_w(lbl, is) - gap - rh * 0.3f - 2 * sh, hh = rh * 0.52f;
             while (vs > 1 && cv_text_w(v, vs) > room) vs--;
             float fw = fmaxf(cv_text_w(v, vs), cv_text_w("MMMMMMMM", vs)) + 2 * sh; if (fw > room + 2 * sh) fw = room + 2 * sh;
-            cv_rrect(target, x1 - fw, cy - hh / 2, x1, cy + hh / 2, hh * 0.25f, C_LINE);
-            cv_rrect(target, x1 - fw + 1, cy - hh / 2 + 1, x1 - 1, cy + hh / 2 - 1, hh * 0.25f, C_OFF);
-            cv_text(target, x1 - fw + sh, cy, v, vs, C_WHITE);
+            if (g_ui_lumiose) {
+                cv_rrect(target, x1 - fw, cy - hh / 2, x1, cy + hh / 2, hh * 0.25f, C_WHITE);
+                cv_rrect_stroke(target, x1 - fw, cy - hh / 2, x1, cy + hh / 2, hh * 0.25f, 1.0f, C_INDIGO);
+                cv_text(target, x1 - fw + sh, cy, v, vs, C_INDIGO);
+            } else {
+                cv_rrect(target, x1 - fw, cy - hh / 2, x1, cy + hh / 2, hh * 0.25f, C_LINE);
+                cv_rrect(target, x1 - fw + 1, cy - hh / 2 + 1, x1 - 1, cy + hh / 2 - 1, hh * 0.25f, C_OFF);
+                cv_text(target, x1 - fw + sh, cy, v, vs, C_WHITE);
+            }
         } else if (ovm_info(it)) {   // the Multiplayer tab's values: this phone's address
             char v[80]; int vs = is; dm_menu_lan_text(it, v, sizeof v);
             while (vs > 1 && cv_text_w(v, vs) > rw - cv_text_w(lbl, is) - gap - rh * 0.3f) vs--;
-            cv_text(target, x1 - cv_text_w(v, vs), cy, v, vs, C_WHITE);
+            cv_text(target, x1 - cv_text_w(v, vs), cy, v, vs, lbl_col);
         } else if (ov_val_n(it)) {   // the counter's corner, colour, outline and size: the value in a pill
             int cur = ov_val_cur(it, fo); const char *nm = ov_val_name(it, cur); float pw = ov_val_w(it, is) + 2 * sh, hh = rh * 0.46f;
-            cv_rrect(target, x1 - pw, cy - hh / 2, x1, cy + hh / 2, hh / 2, C_OFF);
-            const uint8_t *tc = C_WHITE, rgb[4] = {FPSO_RGB[fpso_colour(fo)][0], FPSO_RGB[fpso_colour(fo)][1], FPSO_RGB[fpso_colour(fo)][2], 255};
-            cv_text(target, x1 - pw + (pw - cv_text_w(nm, is)) / 2, cy, nm, is, it == OVM_COLOUR ? rgb : tc);
+            if (g_ui_lumiose) {
+                static const uint8_t pill_bg[4] = {228, 233, 243, 255};
+                const uint8_t *pb = it == OVM_COLOUR ? C_INDIGO : (is_sel ? C_TRACK_DARK : pill_bg);
+                cv_rrect(target, x1 - pw, cy - hh / 2, x1, cy + hh / 2, hh / 2, pb);
+                cv_rrect_stroke(target, x1 - pw, cy - hh / 2, x1, cy + hh / 2, hh / 2, 1.0f, it == OVM_COLOUR || is_sel ? C_LIME : C_CARD_RIM);
+                const uint8_t rgb[4] = {FPSO_RGB[fpso_colour(fo)][0], FPSO_RGB[fpso_colour(fo)][1], FPSO_RGB[fpso_colour(fo)][2], 255};
+                cv_text(target, x1 - pw + (pw - cv_text_w(nm, is)) / 2, cy, nm, is, it == OVM_COLOUR ? rgb : (is_sel ? C_WHITE : C_INDIGO));
+            } else {
+                cv_rrect(target, x1 - pw, cy - hh / 2, x1, cy + hh / 2, hh / 2, C_OFF);
+                const uint8_t *tc = C_WHITE, rgb[4] = {FPSO_RGB[fpso_colour(fo)][0], FPSO_RGB[fpso_colour(fo)][1], FPSO_RGB[fpso_colour(fo)][2], 255};
+                cv_text(target, x1 - pw + (pw - cv_text_w(nm, is)) / 2, cy, nm, is, it == OVM_COLOUR ? rgb : tc);
+            }
         } else if (btn) {   // a button
-            float bw = cv_text_w(btn, is) + 2 * sh, b[4] = {x1 - bw, cy - rh * 0.30f, bw, rh * 0.60f}; cv_button(target, b, btn, 0, 0);
+            float bw = cv_text_w(btn, is) + 2 * sh, b[4] = {x1 - bw, cy - rh * 0.30f, bw, rh * 0.60f};
+            if (g_ui_lumiose) {
+                cv_button(target, b, btn, 1, is_sel);
+                if (!is_sel) cv_rrect(target, b[0] + 6.0f, b[1] + b[3] * 0.24f, b[0] + 8.5f, b[1] + b[3] * 0.76f, 1.25f, C_LIME);
+            } else cv_button(target, b, btn, 0, 0);
         } else if (ovm_segs(it)) {   // segments, the current one filled: handheld (performance) | docked (resolution); by position | by label; circle | half screen; fit | fill | stretch; shown | auto-hide
             int n = ovm_segs(it), cur = it == OVM_DISPLAY ? dm_overlay_display() % OV_DISPLAY_N : it == OVM_MODE ? st >> 2 & 1 : it == OVM_PAD ? st >> 28 & 1 : it == OVM_ZONE ? dm_overlay_stick_zone() != 0 : it == OVM_RATE ? dm_overlay_rate60() : dm_menu_btn_autohide() != 0;
             float hh = rh * 0.46f, segw = ovm_seg_w(it, is) + sh, x0 = x1 - n * segw;
-            cv_rrect(target, x0, cy - hh / 2, x1, cy + hh / 2, hh / 2, C_OFF);
-            cv_rrect(target, x0 + cur * segw, cy - hh / 2, x0 + (cur + 1) * segw, cy + hh / 2, hh / 2, C_ACCENT);
-            for (int k = 0; k < n; k++) cv_text(target, x0 + k * segw + (segw - cv_text_w(ovm_seg(it, k), is)) / 2, cy, ovm_seg(it, k), is, k == cur ? C_ON_ACCENT : C_DIM);
+            if (g_ui_lumiose) {
+                static const uint8_t seg_off[4] = {91, 98, 122, 255};
+                cv_rrect(target, x0, cy - hh / 2, x1, cy + hh / 2, hh / 2, is_sel ? C_TRACK_DARK : C_TRACK);
+                cv_rrect_stroke(target, x0, cy - hh / 2, x1, cy + hh / 2, hh / 2, 1.0f, is_sel ? (const uint8_t[4]){181, 214, 77, 100} : C_CARD_RIM);
+                cv_rrect(target, x0 + cur * segw, cy - hh / 2, x0 + (cur + 1) * segw, cy + hh / 2, hh / 2, C_LIME);
+                for (int k = 0; k < n; k++) cv_text(target, x0 + k * segw + (segw - cv_text_w(ovm_seg(it, k), is)) / 2, cy, ovm_seg(it, k), is, k == cur ? C_INDIGO : (is_sel ? dim_col : seg_off));
+            } else {
+                cv_rrect(target, x0, cy - hh / 2, x1, cy + hh / 2, hh / 2, C_OFF);
+                cv_rrect(target, x0 + cur * segw, cy - hh / 2, x0 + (cur + 1) * segw, cy + hh / 2, hh / 2, C_ACCENT);
+                for (int k = 0; k < n; k++) cv_text(target, x0 + k * segw + (segw - cv_text_w(ovm_seg(it, k), is)) / 2, cy, ovm_seg(it, k), is, k == cur ? C_ON_ACCENT : C_DIM);
+            }
         } else {   // a switch
-            int on = it == OVM_TOUCH ? dm_touch_passthrough() : it == OVM_LAN_ON ? dm_menu_lan_available() >> 1 & 1 : it == OVM_LAN_PS ? dm_menu_lan_available() >> 12 & 1 : it >= OVM_ROW_FPS && it <= OVM_ROW_GRAPH ? fpso_rows(fo) >> (it - OVM_ROW_FPS) & 1 : st >> ovm_bit(it) & 1; float sx0 = x1 - sw;
-            cv_rrect(target, sx0, cy - sh / 2, x1, cy + sh / 2, sh / 2, on ? C_ACCENT : C_OFF);
-            cv_disc(target, on ? x1 - sh / 2 : sx0 + sh / 2, cy, sh / 2 - fmaxf(2, sh * 0.1f), on ? C_WHITE : C_KNOB_OFF);
-            const char *word = on ? TR("ON", "开") : TR("OFF", "关"); cv_text(target, sx0 - gap - cv_text_w(word, is), cy, word, is, on ? C_WHITE : C_DIM);
+            int on = it == OVM_MATCH_DISPLAY ? dm_overlay_match_display() : it == OVM_TOUCH ? dm_touch_passthrough() : it == OVM_LAN_ON ? dm_menu_lan_available() >> 1 & 1 : it == OVM_LAN_PS ? dm_menu_lan_available() >> 12 & 1 : it >= OVM_ROW_FPS && it <= OVM_ROW_GRAPH ? fpso_rows(fo) >> (it - OVM_ROW_FPS) & 1 : st >> ovm_bit(it) & 1; float sx0 = x1 - sw;
+            if (g_ui_lumiose) {
+                static const uint8_t off_sel[4] = {180, 186, 204, 255};
+                cv_rrect(target, sx0, cy - sh / 2, x1, cy + sh / 2, sh / 2, on ? C_LIME : (is_sel ? C_TRACK_DARK : C_TRACK));
+                cv_rrect_stroke(target, sx0, cy - sh / 2, x1, cy + sh / 2, sh / 2, 1.0f, C_CARD_RIM);
+                cv_pokeball(target, on ? x1 - sh / 2 : sx0 + sh / 2, cy, sh * 0.44f, on);
+                const char *word = on ? TR("ON", "开") : TR("OFF", "关");
+                cv_text(target, sx0 - gap - cv_text_w(word, is), cy, word, is, on ? (is_sel ? C_LIME : C_INDIGO) : (is_sel ? off_sel : C_INK_DIM));
+            } else {
+                cv_rrect(target, sx0, cy - sh / 2, x1, cy + sh / 2, sh / 2, on ? C_ACCENT : C_OFF);
+                cv_disc(target, on ? x1 - sh / 2 : sx0 + sh / 2, cy, sh / 2 - fmaxf(2, sh * 0.1f), on ? C_WHITE : C_KNOB_OFF);
+                const char *word = on ? TR("ON", "开") : TR("OFF", "关"); cv_text(target, sx0 - gap - cv_text_w(word, is), cy, word, is, on ? C_WHITE : C_DIM);
+            }
         }
     }
     int count = ov_menu_body_count(tab), limit = ov_menu_scroll_limit(tab);
@@ -708,8 +969,8 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
         float a[4]; ov_menu_rowrect(p, 1, a);
         float height = body.h, thumb = height * OVM_VISIBLE / count, x = p[2] - (p[2] - a[0] - a[2]) * 0.5f, width = fmaxf(2, rh * 0.035f);
         float thumb_top = (height - thumb) * fminf(offset, limit) / limit;
-        cv_rrect(&body, x - width / 2, 0, x + width / 2, height, width / 2, C_OFF);
-        cv_rrect(&body, x - width / 2, thumb_top, x + width / 2, thumb_top + thumb, width / 2, C_DIM);
+        cv_rrect(&body, x - width / 2, 0, x + width / 2, height, width / 2, g_ui_lumiose ? (const uint8_t[4]){212, 219, 232, 255} : C_OFF);
+        cv_rrect(&body, x - width / 2, thumb_top, x + width / 2, thumb_top + thumb, width / 2, g_ui_lumiose ? C_INDIGO : C_DIM);
     }
 }
 // The layout editor's toolbar and prompt (overlay_layout.h ov_ed_*), at half the window's scale in the raster's panel rectangle: the toolbar at its top, the
@@ -740,48 +1001,67 @@ static const char *ov_ed_word(int i) {
     }
 }
 static void ov_edit_panel(const ov_canvas *cv, int st, float W, float H) {
+    ui_theme_init();
     float tb[4], pr[4]; ov_ed_rects_for(W, H, (float)cv->w, (float)cv->h, tb, pr);
     int held = (st >> 4 & 15) - 1, sel = (st >> 8 & 255) - 1;
-    cv_rrect(cv, tb[0], tb[1], tb[0] + tb[2], tb[1] + tb[3], tb[3] * 0.14f, C_BG);
+    cv_panel_bg(cv, tb[0], tb[1], tb[0] + tb[2], tb[1] + tb[3], tb[3] * 0.14f);
     char hint[96]; int hid = (st & OVE_SEL_HIDDEN) != 0, can_hide = sel >= 0 && sel < OV_N && OV_CTLS[sel].kind != OV_MENU;
     if (sel >= 0 && sel < OV_N && hid) snprintf(hint, sizeof hint, "%s%s", ov_ctl_name(&OV_CTLS[sel]), TR(": hidden, Show", "：已隐藏，点击显示"));
     else if (sel >= 0 && sel < OV_N) snprintf(hint, sizeof hint, "%s%s", ov_ctl_name(&OV_CTLS[sel]), TR(": drag, pinch, - +", "：拖动、双指缩放、- +"));   // (short: 2x-scale letters on a phone)
     else snprintf(hint, sizeof hint, "%s", TR("Drag to move, pinch to resize", "拖动移动，双指缩放"));
     int hs = (int)fmaxf(1, roundf(tb[3] * 0.11f / PF_CAP)); while (hs > 1 && cv_text_w(hint, hs) > tb[2] * 0.94f) hs--;
-    cv_text(cv, tb[0] + (tb[2] - cv_text_w(hint, hs)) / 2, tb[1] + tb[3] * 0.14f, hint, hs, sel >= 0 ? C_WHITE : C_DIM);
+    cv_text(cv, tb[0] + (tb[2] - cv_text_w(hint, hs)) / 2, tb[1] + tb[3] * 0.14f, hint, hs, sel >= 0 ? C_INK : C_INK_DIM);
     for (int i = 0; i < OVE_N; i++) { float b[4]; ov_ed_button(i, tb, b); int grid = i == OVE_GRID && (st & OVE_GRID_ON);
         if (i == OVE_HIDE && !can_hide) { const char *hw = ov_ed_word(i); cv_rrect(cv, b[0], b[1], b[0] + b[2], b[1] + b[3], b[3] * 0.3f, C_OFF); int ws = (int)fmaxf(1, roundf(b[3] * 0.45f / 7));
-            while (ws > 1 && cv_text_w(hw, ws) > b[2] * 0.9f) ws--; cv_text(cv, b[0] + (b[2] - cv_text_w(hw, ws)) / 2, b[1] + b[3] / 2, hw, ws, C_DIM); continue; }   // nothing to hide
+            while (ws > 1 && cv_text_w(hw, ws) > b[2] * 0.9f) ws--; cv_text(cv, b[0] + (b[2] - cv_text_w(hw, ws)) / 2, b[1] + b[3] / 2, hw, ws, C_INK_DIM); continue; }   // nothing to hide
         cv_button(cv, b, i == OVE_HIDE && hid ? TR("Show", "显示") : grid ? TR("Snap to grid: On", "吸附网格：开") : ov_ed_word(i), i == OVE_SAVE || grid || (i == OVE_HIDE && hid), i == held); }
     if (!(st & 1)) return;
-    cv_rrect(cv, pr[0], pr[1], pr[0] + pr[2], pr[1] + pr[3], pr[3] * 0.10f, C_BG);
+    cv_panel_bg(cv, pr[0], pr[1], pr[0] + pr[2], pr[1] + pr[3], pr[3] * 0.10f);
     const char *q = TR("Discard your changes?", "放弃更改？"); int qs = (int)fmaxf(1, roundf(pr[3] * 0.13f / PF_CAP)); while (qs > 1 && cv_text_w(q, qs) > pr[2] * 0.9f) qs--;
-    cv_text(cv, pr[0] + (pr[2] - cv_text_w(q, qs)) / 2, pr[1] + pr[3] * 0.27f, q, qs, C_WHITE);
+    cv_text(cv, pr[0] + (pr[2] - cv_text_w(q, qs)) / 2, pr[1] + pr[3] * 0.27f, q, qs, C_INK);
     for (int i = OVE_DISCARD; i <= OVE_KEEP; i++) { float b[4]; ov_ed_button(i, pr, b); cv_button(cv, b, ov_ed_word(i), i == OVE_DISCARD, i == held); }
 }
 // The save picker (overlay_layout.h OVS_*): the menu panel's rows, as front_android.c fills them (dm_save_rows); letters as the menu's (notes a little smaller),
 // each kind of row at one size: the largest at which all its rows' two texts fit
 static void ov_save_panel(const ov_canvas *cv, int st) {
+    ui_theme_init();
     ov_srow rows[OVM_VIEW_ROWS]; if (!dm_save_rows(rows)) return;
     float p[4] = {0, 0, (float)cv->w, (float)cv->h}, r[4]; ov_menu_rowrect(p, 0, r);
     float rh = r[3], rw = r[2], gap = rh * 0.35f, room = rw - rh * 0.3f; int sel = (st >> 4 & 15) - 1, is0 = (int)fmaxf(1, roundf(rh * 0.30f / PF_CAP)), size[OVS_BACK + 1];
     for (int k = 0; k <= OVS_BACK; k++) size[k] = k == OVS_NOTE ? (int)fmaxf(1, roundf(is0 * 0.8f)) : is0;
     for (int row = 0; row < OVM_VIEW_ROWS; row++) { const ov_srow *q = &rows[row]; int *s = &size[q->style];
         while (*s > 1 && cv_text_w(q->left, *s) + (q->right[0] ? gap + cv_text_w(q->right, *s) : 0) > room) --*s; }
-    cv_rrect(cv, 0, 0, p[2], p[3], rh * 0.18f, C_BG);
-    if (g_ui_lumiose) {
-        cv_rrect(cv, 0, 0, p[2], 3, 1, C_ACCENT);
-        cv_rrect(cv, 0, p[3] - 3, p[2], p[3], 1, C_GOLD);
-    }
+    cv_panel_bg(cv, 0, 0, p[2], p[3], rh * 0.18f);
+    cv_panel_logo(cv, p);
     for (int row = 0; row < OVM_VIEW_ROWS; row++) {
-        const ov_srow *q = &rows[row]; ov_menu_rowrect(p, row, r); float cy = r[1] + rh / 2, x0 = r[0] + rh * 0.15f, x1 = r[0] + rw - rh * 0.15f;
+        const ov_srow *q = &rows[row]; ov_menu_rowrect(p, row, r); float cy = r[1] + rh / 2, x0 = r[0] + rh * (g_ui_lumiose ? 0.18f : 0.15f), x1 = r[0] + rw - rh * 0.15f;
         if (q->style == OVS_EMPTY) continue;
-        int is = size[q->style];
-        if (row == sel) cv_rrect(cv, r[0], r[1] + rh * 0.08f, r[0] + rw, r[1] + rh * 0.92f, rh * 0.14f, C_HI);
-        if (q->style == OVS_BACK) { cv_rrect(cv, r[0], r[1], r[0] + rw, r[1] + 1, 0.5f, C_LINE); cv_text(cv, r[0] + (rw - cv_text_w(q->left, is)) / 2, cy, q->left, is, C_ACCENT); continue; }
-        if (q->style == OVS_BUTTON) { float bw = fminf(rw, cv_text_w(q->left, is) + 4 * gap), b[4] = {r[0] + (rw - bw) / 2, cy - rh * 0.34f, bw, rh * 0.68f}; cv_button(cv, b, q->left, 1, row == sel); continue; }
-        cv_text(cv, x0, cy, q->left, is, q->style == OVS_TITLE || row == sel ? C_WHITE : C_DIM);
-        if (q->right[0]) cv_text(cv, x1 - cv_text_w(q->right, is), cy, q->right, is, C_DIM);
+        int is = size[q->style], is_sel = row == sel;
+        if (g_ui_lumiose && q->style == OVS_ITEM) {
+            float cy0 = r[1] + rh * 0.07f, cy1 = r[1] + rh * 0.93f, crad = rh * 0.16f;
+            if (is_sel) {
+                cv_rrect(cv, r[0], cy0, r[0] + rw, cy1, crad, C_INDIGO);
+                cv_rrect_stroke(cv, r[0], cy0, r[0] + rw, cy1, crad, 1.8f, C_LIME);
+                cv_chevron(cv, r[0] + rh * 0.085f, cy, rh * 0.13f, C_LIME);
+            } else {
+                cv_rrect(cv, r[0], cy0, r[0] + rw, cy1, crad, C_CARD);
+                cv_rrect_stroke(cv, r[0], cy0, r[0] + rw, cy1, crad, 1.0f, C_CARD_RIM);
+                cv_rrect(cv, r[0] + 4.0f, r[1] + rh * 0.22f, r[0] + 7.0f, r[1] + rh * 0.78f, 1.5f, C_SKY);
+            }
+        } else if (is_sel) cv_rrect(cv, r[0], r[1] + rh * 0.08f, r[0] + rw, r[1] + rh * 0.92f, rh * 0.14f, C_HI);
+        if (q->style == OVS_BACK) {
+            cv_rrect(cv, r[0], r[1], r[0] + rw, r[1] + 1, 0.5f, C_LINE);
+            if (g_ui_lumiose) {
+                float bw = fminf(rw * 0.52f, fmaxf(rw * 0.34f, cv_text_w(q->left, is) + 3 * gap)), b[4] = {r[0] + (rw - bw) * 0.5f, cy - rh * 0.32f, bw, rh * 0.64f};
+                cv_button(cv, b, q->left, 1, is_sel);
+            } else cv_text(cv, r[0] + (rw - cv_text_w(q->left, is)) / 2, cy, q->left, is, C_ACCENT);
+            continue;
+        }
+        if (q->style == OVS_BUTTON) { float bw = fminf(rw, cv_text_w(q->left, is) + 4 * gap), b[4] = {r[0] + (rw - bw) / 2, cy - rh * 0.34f, bw, rh * 0.68f}; cv_button(cv, b, q->left, 1, is_sel); continue; }
+        const uint8_t *tc = g_ui_lumiose ? (is_sel ? C_WHITE : q->style == OVS_TITLE ? C_INDIGO : C_INK) : (q->style == OVS_TITLE || is_sel ? C_WHITE : C_DIM);
+        const uint8_t *rc = g_ui_lumiose && is_sel ? (const uint8_t[4]){196, 202, 224, 255} : C_DIM;
+        cv_text(cv, x0, cy, q->left, is, tc);
+        if (q->right[0]) cv_text(cv, x1 - cv_text_w(q->right, is), cy, q->right, is, rc);
         if (q->style == OVS_TITLE) cv_rrect(cv, r[0], r[1] + rh - 1, r[0] + rw, r[1] + rh, 0.5f, C_LINE);
     }
 }
@@ -818,6 +1098,7 @@ JNIEXPORT jintArray JNICALL Java_org_nx2a_ExternalActivity_externalMenuPixels(JN
     free(argb); free(pixels); return out;
 }
 static void ov_raster(uint8_t *px, uint32_t w, uint32_t h, uint32_t sh) {
+    ui_theme_init();
     memset(px, 0, (size_t)w * (h + sh) * 4);
     int ts = h > 600 ? 3 : 2;
     for (int i = 0; i < OV_N && g_tt[g_ov.lay].ready != 1; i++) {   // (with a theme the controls are its sprites: the static layer stays empty)
@@ -1007,7 +1288,7 @@ static void ov_render(VkCommandBuffer cb, int mode, int menu, int fps) {   // mo
     if (edit) mode = 1;
     float bx = g_ov.sp[SP_BLACK][0], by = g_ov.sp[SP_BLACK][1];
     if (menu >= 0) g_fg_menu = now;   // (the counter's graph skips the interval across the menu)
-    if (menu >= 0 && !edit) {   // paused: the frame dimmed, the panel, and the menu button (which closes it)
+    if (menu >= 0 && !edit) {   // paused: the frame dimmed and the panel; Resume closes it
         ov_rect(cb, 0, 0, W, H, bx - 2, by - 2, bx + 2, by + 2, 0.55f);
         if (fps && !(menu & OVT_ST)) ov_fps(cb, now);   // (the counter's preview on the Counter and Style tabs: under the panel, which stays readable; not over a game's text entry, OVT_ST)
         float r[4]; ov_menu_rect(W, H, r);
@@ -1042,7 +1323,7 @@ static void ov_render(VkCommandBuffer cb, int mode, int menu, int fps) {   // mo
             }
         }
     }
-    for (int i = 0; i < OV_N; i++) if (OV_CTLS[i].kind == OV_MENU && mode && !ov_off(&OV_CTLS[i])) {   // the menu button, on top of the controls, where the player put it (not with DM_MENU_BUTTON=0; fades out in Auto-hide mode)
+    for (int i = 0; i < OV_N; i++) if ((menu < 0 || edit) && OV_CTLS[i].kind == OV_MENU && mode && !ov_off(&OV_CTLS[i])) {   // hide the launcher while its panel is open: a top-centred button otherwise covers the logo
         float ma = (mode == 1 && (menu < 0 || edit) ? fmaxf(op, 0.5f) : OV_MENU_ALPHA) * dm_menu_btn_fade(now);
         if (ma <= 0.001f) continue;
         if (th) { if (!tbound) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_ov.layout, 0, 1, &g_tt[g_ov.lay].set, 0, NULL); tbound = 1; }
@@ -1144,12 +1425,15 @@ static int overlay_ready(VkCommandBuffer cb, uint32_t k, int menu) {   // k: thi
     }
     ov_theme_upload(cb, k, lay);
     int fo = dm_fps_opts();   // (read once: a menu press between the reads below would leave the atlas at the old size under the new key)
-    if (g_ov.w != w || g_ov.h != h || g_ov.lay != lay || g_ov.fk != ov_fps_key(fo) || (g_tt[lay].ready != 1 && g_ov.cver != dm_overlay_custom_ver())) {   // (re)rasterize for this window size and layout
+    float mr[4]; ov_menu_rect((float)g_sext.width, (float)g_sext.height, mr);
+    uint32_t want_pw = (uint32_t)(mr[2] / 2) + 1, want_ph = (uint32_t)(mr[3] / 2) + 1;
+    if (want_pw > w) want_pw = w;
+    if (g_ov.w != w || g_ov.h != h || g_ov.lay != lay || g_ov.fk != ov_fps_key(fo) || g_ov.pw != want_pw || g_ov.ph != want_ph || (g_tt[lay].ready != 1 && g_ov.cver != dm_overlay_custom_ver())) {   // (re)rasterize for this window size and layout
         g_ov.cver = dm_overlay_custom_ver();   // (and, without a theme, the player's own layout: the outlines are in the static layer)
         vkDeviceWaitIdle(V.dev);
         if (g_ov.view) { vkDestroyImageView(V.dev, g_ov.view, NULL); vkDestroyImage(V.dev, g_ov.img, NULL); vkFreeMemory(V.dev, g_ov.mem, NULL); vkDestroyBuffer(V.dev, g_ov.up, NULL); vkFreeMemory(V.dev, g_ov.upm, NULL); if (g_ov.px && g_ov.px != g_ov.map) free(g_ov.px); g_ov.px = NULL; g_ov.map = NULL; }
-        g_ov.lay = lay; uint32_t sh = ov_layout_sprites(w, h); float mr[4]; ov_menu_rect((float)g_sext.width, (float)g_sext.height, mr);
-        g_ov.pw = (uint32_t)(mr[2] / 2) + 1; g_ov.ph = (uint32_t)(mr[3] / 2) + 1; if (g_ov.pw > w) g_ov.pw = w;
+        g_ov.lay = lay; uint32_t sh = ov_layout_sprites(w, h);
+        g_ov.pw = want_pw; g_ov.ph = want_ph;
         ov_fps_dims(w, h, fo); g_ov.fk = ov_fps_key(fo);   // the counter's characters: 2.2% of the window's height, at the size chosen
         uint32_t th = h + sh + g_ov.ph + g_ov.gh;
         VkImageCreateInfo ic = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, {w, th, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL,
@@ -1732,7 +2016,7 @@ int vk_progress_present(const char *title, const char *subtitle, const char *det
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     vkBeginCommandBuffer(cb, &bi);
     ui_theme_init();
-    uint8_t bg[4] = {9, 17, 27, 255}, card[4] = {12, 24, 36, 255}, bar_bg[4] = {20, 40, 52, 255};
+    uint8_t bg[4] = {36, 38, 56, 255}, card[4] = {12, 24, 36, 255}, bar_bg[4] = {20, 40, 52, 255};
     if (!g_ui_lumiose) { uint8_t d1[4] = {14, 14, 20, 255}, d2[4] = {24, 24, 34, 255}, d3[4] = {50, 50, 62, 255}; memcpy(bg, d1, 4); memcpy(card, d2, 4); memcpy(bar_bg, d3, 4); }
     int have_card = overlay_ready(cb, k, -1) && prog_alloc(g_sext.width / 2, g_sext.height / 2);
     if (have_card) {
@@ -1740,39 +2024,61 @@ int vk_progress_present(const char *title, const char *subtitle, const char *det
         float fw = (float)W, fh = (float)H;
         for (uint32_t i = 0; i < W * H; i++) memcpy(g_prog.px + i * 4, bg, 4);
         ov_canvas cv = {g_prog.px, W, 0, 0, W, H};
-        float cw = fminf(fw * 0.78f, fh * 1.35f), ch = fh * 0.56f;
+        int bgw = 0, bgh = 0; const uint8_t *bgimg = dm_ui_asset("ui/menu_bg.png", &bgw, &bgh);
+        if (g_ui_lumiose) {
+            static const uint8_t wash[4] = {47, 179, 235, 34};
+            cv_rrect(&cv, 0, 0, fw, fh * 0.28f, 0, wash);
+            cv_rrect(&cv, 0, fh * 0.72f, fw, fh, 0, wash);
+        } else if (bgimg && bgw > 0 && bgh > 0) cv_blit_cover_rrect(&cv, bgimg, bgw, bgh, 0, 0, fw, fh, 0, 0.52f);
+        int lgw = 0, lgh = 0; const uint8_t *lgimg = dm_ui_asset("ui/menu_logo.png", &lgw, &lgh);
+        int has_logo = lgimg && lgw > 0 && lgh > 0;
+        float cw = fminf(fw * 0.80f, fh * 1.40f), ch = fh * (has_logo ? 0.70f : 0.56f);
         float cx0 = (fw - cw) * 0.5f, cy0 = (fh - ch) * 0.5f;
-        cv_rrect(&cv, cx0 - 2, cy0 - 2, cx0 + cw + 2, cy0 + ch + 2, fh * 0.032f, C_LINE);
-        cv_rrect(&cv, cx0, cy0, cx0 + cw, cy0 + ch, fh * 0.03f, card);
-        cv_rrect(&cv, cx0 + cw * 0.08f, cy0, cx0 + cw * 0.92f, cy0 + 3, 1.5f, C_ACCENT);
-        cv_rrect(&cv, cx0 + cw * 0.25f, cy0 + ch - 3, cx0 + cw * 0.75f, cy0 + ch, 1.5f, C_GOLD);
-        int ts = (int)fmaxf(2, roundf(fh * 0.068f / PF_CAP));
-        int ss = (int)fmaxf(1, roundf(fh * 0.042f / PF_CAP));
-        int ds = (int)fmaxf(1, roundf(fh * 0.038f / PF_CAP));
+        float crad = fh * 0.032f;
+        if (g_ui_lumiose) {
+            cv_panel_bg(&cv, cx0, cy0, cx0 + cw, cy0 + ch, crad);
+        } else {
+            cv_rrect(&cv, cx0 - 2, cy0 - 2, cx0 + cw + 2, cy0 + ch + 2, crad + 2, C_LINE);
+            cv_rrect(&cv, cx0, cy0, cx0 + cw, cy0 + ch, crad, card);
+            if (bgimg && bgw > 0 && bgh > 0) cv_blit_cover_rrect(&cv, bgimg, bgw, bgh, cx0, cy0, cx0 + cw, cy0 + ch, crad, 0.32f);
+        }
+        float body_y = cy0;
+        if (has_logo) {
+            float lgh_box = ch * 0.25f;
+            cv_blit_fit(&cv, lgimg, lgw, lgh, cx0 + cw * 0.14f, cy0 + ch * 0.05f, cx0 + cw * 0.86f, cy0 + ch * 0.05f + lgh_box, 1.0f);
+            body_y = cy0 + ch * 0.27f;
+        }
+        float body_h = ch - (body_y - cy0);
+        int ts = (int)fmaxf(2, roundf(fh * 0.064f / PF_CAP));
+        int ss = (int)fmaxf(1, roundf(fh * 0.040f / PF_CAP));
+        int ds = (int)fmaxf(1, roundf(fh * 0.036f / PF_CAP));
         if (title && *title) {
             while (ts > 1 && cv_text_w(title, ts) > cw * 0.88f) ts--;
-            cv_text(&cv, cx0 + (cw - cv_text_w(title, ts)) * 0.5f, cy0 + ch * 0.20f, title, ts, C_WHITE);
+            cv_text(&cv, cx0 + (cw - cv_text_w(title, ts)) * 0.5f, body_y + body_h * 0.16f, title, ts, C_INK);
         }
         if (subtitle && *subtitle) {
             while (ss > 1 && cv_text_w(subtitle, ss) > cw * 0.88f) ss--;
-            cv_text(&cv, cx0 + (cw - cv_text_w(subtitle, ss)) * 0.5f, cy0 + ch * 0.34f, subtitle, ss, C_GOLD);
+            cv_text(&cv, cx0 + (cw - cv_text_w(subtitle, ss)) * 0.5f, body_y + body_h * 0.31f, subtitle, ss, g_ui_lumiose ? (const uint8_t[4]){90, 98, 122, 255} : C_GOLD);
         }
         if (frac < 0.0f) frac = 0.0f; if (frac > 1.0f) frac = 1.0f;
-        float bx0 = cx0 + cw * 0.08f, bw = cw * 0.84f, bh = fmaxf(10.0f, ch * 0.095f), by0 = cy0 + ch * 0.48f;
-        cv_rrect(&cv, bx0, by0, bx0 + bw, by0 + bh, bh * 0.5f, bar_bg);
+        float bx0 = cx0 + cw * 0.09f, bw = cw * 0.82f, bh = fmaxf(10.0f, body_h * 0.095f), by0 = body_y + body_h * 0.45f;
+        cv_rrect(&cv, bx0, by0, bx0 + bw, by0 + bh, bh * 0.5f, g_ui_lumiose ? C_INDIGO : bar_bg);
         if (frac > 0.005f) {
             float fillw = fmaxf(bh, bw * frac);
-            cv_rrect(&cv, bx0, by0, bx0 + fillw, by0 + bh, bh * 0.5f, C_ACCENT);
-            cv_rrect(&cv, bx0 + 2, by0 + 2, bx0 + fillw - 2, by0 + fmaxf(3.0f, bh * 0.32f), bh * 0.25f, C_GOLD);
+            cv_rrect(&cv, bx0, by0, bx0 + fillw, by0 + bh, bh * 0.5f, g_ui_lumiose ? C_LIME : C_ACCENT);
+            if (g_ui_lumiose) cv_pokeball(&cv, bx0 + fillw, by0 + bh * 0.5f, bh * 0.92f, 1);
+            else cv_rrect(&cv, bx0 + 2, by0 + 2, bx0 + fillw - 2, by0 + fmaxf(3.0f, bh * 0.32f), bh * 0.25f, C_GOLD);
+        } else if (g_ui_lumiose) {
+            cv_pokeball(&cv, bx0 + bh * 0.5f, by0 + bh * 0.5f, bh * 0.92f, 1);
         }
         if (detail && *detail) {
             while (ds > 1 && cv_text_w(detail, ds) > cw * 0.88f) ds--;
-            cv_text(&cv, cx0 + (cw - cv_text_w(detail, ds)) * 0.5f, by0 + bh + ch * 0.11f, detail, ds, C_DIM);
+            cv_text(&cv, cx0 + (cw - cv_text_w(detail, ds)) * 0.5f, by0 + bh + body_h * 0.11f, detail, ds, g_ui_lumiose ? C_INDIGO : C_DIM);
         }
         if (btn_label && *btn_label) {
             float btn_w = fminf(cw * 0.54f, fmaxf(cw * 0.34f, cv_text_w(btn_label, ss) + fh * 0.10f));
-            float btn_h = fmaxf(28.0f, ch * 0.17f);
-            float br[4] = {cx0 + (cw - btn_w) * 0.5f, cy0 + ch * 0.76f, btn_w, btn_h};
+            float btn_h = fmaxf(28.0f, body_h * 0.17f);
+            float br[4] = {cx0 + (cw - btn_w) * 0.5f, body_y + body_h * 0.74f, btn_w, btn_h};
             cv_button(&cv, br, btn_label, 1, 0);
             if (btn_rect_norm) {
                 btn_rect_norm[0] = br[0] / fw;
